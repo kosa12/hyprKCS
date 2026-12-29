@@ -140,6 +140,20 @@ pub fn run_doctor(fix: bool) {
                     }
                     Err(e) => println!("{} Parser: Failed to parse config ({})", fail, e),
                 }
+
+                if crate::parser::lua::is_lua_path(&path) {
+                    match crate::parser::lua::config_errors() {
+                        Ok(errors) if errors.is_empty() => {
+                            println!("{} Lua Config: Evaluated without errors", pass)
+                        }
+                        Ok(errors) => {
+                            for error in errors {
+                                println!("{} Lua Config: {}", warn, error);
+                            }
+                        }
+                        Err(e) => println!("{} Lua Config: {}", fail, e),
+                    }
+                }
             } else {
                 println!("{} Config File: Not found at {:?}", fail, path);
             }

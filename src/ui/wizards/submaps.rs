@@ -102,7 +102,7 @@ pub fn create_add_submap_wizard(
     container.append(&form_box);
 
     let info_label = gtk::Label::builder()
-        .label("Adding a submap will append a new block to your hyprland.conf.\nThe reset key will be bound to exit the mode.")
+        .label("Adding a submap will append a new block to your Hyprland config.\nThe reset key will be bound to exit the mode.")
         .css_classes(["dim-label", "caption"])
         .halign(gtk::Align::Start)
         .margin_start(24)
@@ -197,16 +197,30 @@ pub fn create_add_submap_wizard(
 
             // 2. Add Entry Bind (if specified)
             if !enter_key.is_empty() {
-                let _ = parser::add_keybind(
+                let target = if parser::lua::is_lua_path(&config_path) {
+                    parser::lua::lua_quote(&name)
+                } else {
+                    name.clone()
+                };
+                let entry_bind = parser::add_keybind(
                     config_path,
                     &enter_mods,
                     &enter_key,
                     "submap",
-                    &name,
+                    &target,
                     default_submap_c.clone(), // Parent submap (Root or Custom)
                     None,
                     "",
                 );
+                if let Err(e) = entry_bind {
+                    let toast = adw::Toast::builder()
+                        .title(format!("Submap created without entry key: {}", e))
+                        .timeout(crate::config::constants::TOAST_TIMEOUT)
+                        .build();
+                    toast_overlay_c.add_toast(toast);
+                    reload_keybinds(&model_c);
+                    return;
+                }
             }
 
             reload_keybinds(&model_c);

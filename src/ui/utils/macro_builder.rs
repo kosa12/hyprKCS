@@ -38,6 +38,7 @@ pub fn create_macro_row(
 }
 
 pub fn compile_macro(container: &gtk::Box) -> Option<(String, String)> {
+    let is_lua = crate::parser::lua::is_lua_config();
     let mut commands = Vec::new();
 
     let mut child = container.first_child();
@@ -53,7 +54,15 @@ pub fn compile_macro(container: &gtk::Box) -> Option<(String, String)> {
                 let a_text = a.text().to_string();
 
                 if !d_text.trim().is_empty() {
-                    let cmd = if a_text.trim().is_empty() {
+                    let cmd = if is_lua {
+                        match crate::parser::lua::action_code(&d_text, &a_text) {
+                            Ok(code) => code,
+                            Err(e) => {
+                                eprintln!("Invalid macro action: {}", e);
+                                return None;
+                            }
+                        }
+                    } else if a_text.trim().is_empty() {
                         format!("hyprctl dispatch {}", d_text.trim())
                     } else {
                         let escaped_args = a_text.replace('"', "\\\"");
@@ -70,12 +79,19 @@ pub fn compile_macro(container: &gtk::Box) -> Option<(String, String)> {
         return None;
     }
 
+    if is_lua {
+        return Some(("macro".to_string(), commands.join(", ")));
+    }
+
     let script = commands.join("; ");
     Some(("exec".to_string(), format!("bash -c \"{}\"", script)))
 }
 
-/// Tries to parse a `bash -c "hyprctl ..."` string back into a list of actions.
+/// Tries to parse a `bash -c "hyprctl ..."` string or a Lua `macro` back into a list of actions.
 pub fn parse_macro(dispatcher: &str, args: &str) -> Option<Vec<(String, String)>> {
+    if dispatcher == "macro" {
+        return Some(crate::parser::lua::split_macro(args));
+    }
     if dispatcher != "exec" && dispatcher != "execr" {
         return None;
     }

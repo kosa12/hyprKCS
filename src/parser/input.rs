@@ -27,8 +27,35 @@ impl Default for GesturesConfig {
     }
 }
 
+fn input_config_from_lua(settings: &std::collections::HashMap<String, String>) -> InputConfig {
+    let text = |key: &str| settings.get(key).cloned().unwrap_or_default();
+    let number = |key: &str, default: f64| {
+        settings
+            .get(key)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    InputConfig {
+        kb_layout: text("input.kb_layout"),
+        kb_variant: text("input.kb_variant"),
+        kb_model: text("input.kb_model"),
+        kb_options: text("input.kb_options"),
+        follow_mouse: number("input.follow_mouse", 1.0) as i32,
+        sensitivity: number("input.sensitivity", 0.0),
+        repeat_rate: number("input.repeat_rate", 25.0) as i32,
+        repeat_delay: number("input.repeat_delay", 600.0) as i32,
+    }
+}
+
 pub fn load_input_config() -> Result<(InputConfig, GesturesConfig)> {
     let path = super::get_config_path()?;
+    if super::lua::is_lua_path(&path) {
+        let cache = super::load_lua_config(path)?;
+        return Ok((
+            input_config_from_lua(&cache.lua_settings),
+            GesturesConfig::default(),
+        ));
+    }
     let content = std::fs::read_to_string(&path).unwrap_or_default();
 
     let mut input_config = InputConfig {

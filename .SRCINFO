@@ -12,6 +12,7 @@ pkgbase = hyprkcs-git
 	depends = libadwaita
 	depends = gtk4-layer-shell
 	depends = libxkbcommon
+	depends = lua
 	depends = glibc
 	depends = gcc-libs
 	provides = hyprkcs

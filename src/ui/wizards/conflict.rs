@@ -197,7 +197,7 @@ pub fn create_conflict_wizard(
         let selection_model_weak = selection_model.downgrade();
         let toast_overlay_weak = toast_overlay.downgrade();
         let wizard_container_weak = wizard_container.downgrade();
-        let file_path_buf = std::path::PathBuf::from(&file_path);
+        let bind = obj.to_keybind();
 
         // Delete keeps us on the SAME index (the next one slides in)
         delete_btn.connect_clicked(move |_| {
@@ -222,7 +222,7 @@ pub fn create_conflict_wizard(
                 None => return,
             };
 
-            if let Err(e) = parser::delete_keybind(file_path_buf.clone(), line_num as usize) {
+            if let Err(e) = parser::remove_bind(&bind) {
                 let toast = adw::Toast::builder()
                     .title(format!("Error: {}", e))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
