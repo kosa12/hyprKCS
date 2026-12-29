@@ -514,6 +514,10 @@ pub fn create_edit_view(
                 (d, a)
             };
 
+            if let Err(e) = perform_backup(false) {
+                eprintln!("Auto-backup failed: {}", e);
+            }
+
             // Check if submap changed
             let submap_changed = new_submap != original_submap;
             let result = if parser::lua::is_lua_config() {
@@ -564,10 +568,6 @@ pub fn create_edit_view(
             match result {
                 Ok(_) => {
                     reload_keybinds(&model_clone);
-
-                    if let Err(e) = perform_backup(false) {
-                        eprintln!("Auto-backup failed: {}", e);
-                    }
 
                     if !submap_changed {
                         // Restore Selection (Only if not moved)
@@ -777,29 +777,31 @@ pub fn create_edit_view(
     let bind = obj.to_keybind();
     let stack_weak = stack.downgrade();
 
-    delete_btn.connect_clicked(move |_| match parser::remove_bind(&bind) {
-        Ok(_) => {
-            reload_keybinds(&model_clone);
-
-            if let Err(e) = perform_backup(false) {
-                eprintln!("Auto-backup failed: {}", e);
-            }
-
-            let toast = adw::Toast::builder()
-                .title("Keybind deleted")
-                .timeout(crate::config::constants::TOAST_TIMEOUT)
-                .build();
-            toast_overlay_clone.add_toast(toast);
-            if let Some(s) = stack_weak.upgrade() {
-                s.set_visible_child_name("home");
-            }
+    delete_btn.connect_clicked(move |_| {
+        if let Err(e) = perform_backup(false) {
+            eprintln!("Auto-backup failed: {}", e);
         }
-        Err(e) => {
-            let toast = adw::Toast::builder()
-                .title(format!("Error: {}", e))
-                .timeout(crate::config::constants::TOAST_TIMEOUT)
-                .build();
-            toast_overlay_clone.add_toast(toast);
+
+        match parser::remove_bind(&bind) {
+            Ok(_) => {
+                reload_keybinds(&model_clone);
+
+                let toast = adw::Toast::builder()
+                    .title("Keybind deleted")
+                    .timeout(crate::config::constants::TOAST_TIMEOUT)
+                    .build();
+                toast_overlay_clone.add_toast(toast);
+                if let Some(s) = stack_weak.upgrade() {
+                    s.set_visible_child_name("home");
+                }
+            }
+            Err(e) => {
+                let toast = adw::Toast::builder()
+                    .title(format!("Error: {}", e))
+                    .timeout(crate::config::constants::TOAST_TIMEOUT)
+                    .build();
+                toast_overlay_clone.add_toast(toast);
+            }
         }
     });
 

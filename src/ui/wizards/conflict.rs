@@ -222,6 +222,10 @@ pub fn create_conflict_wizard(
                 None => return,
             };
 
+            if let Err(e) = perform_backup(false) {
+                eprintln!("Auto-backup failed: {}", e);
+            }
+
             if let Err(e) = parser::remove_bind(&bind) {
                 let toast = adw::Toast::builder()
                     .title(format!("Error: {}", e))
@@ -230,10 +234,6 @@ pub fn create_conflict_wizard(
                 toast_overlay.add_toast(toast);
             } else {
                 crate::ui::utils::reload_keybinds(&model_c);
-
-                if let Err(e) = perform_backup(false) {
-                    eprintln!("Auto-backup failed: {}", e);
-                }
 
                 refresh_wizard(
                     &stack,

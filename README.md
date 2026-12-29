@@ -249,8 +249,9 @@ Quickly update multiple keybinds at once (e.g., swapping `SUPER` for `ALT` or ch
 **Backup and Restore**
 
 Safely manage your configuration versions.
-- **Full Tree Backup**: Backs up your entire `~/.config/hypr` directory recursively, preserving folder structures and external scripts.
-- **Interactive Restore**: Access the Restore menu from Settings to see all available timestamped backups.
+- **Full Tree Backup**: Backs up the folder your config is in (`~/.config/hypr` by default) recursively, preserving folder structures and scripts. If the config file sits directly in your home folder or `~/.config`, only that file is backed up.
+- **Automatic Backups**: Taken right before each change, so the newest backup always holds the state to go back to.
+- **Interactive Restore**: Access the Restore menu from Settings to see all available timestamped backups. Your current files are backed up first, so a restore can be undone.
 - **Visual Diffs**: Before restoring, click "View Diff" to see a color-coded comparison (additions/removals) between the backup and your current files.
 - **One-Click Recovery**: Restore your entire setup instantly if a change breaks your workflow.
 
