@@ -202,6 +202,98 @@ fn resolve_variables(
     result
 }
 
+/// Splits what follows `bind =` at its commas. The last field takes everything that is left.
+fn split_bind_fields(content: &str, is_bindd: bool) -> Vec<String> {
+    let mut parts = Vec::with_capacity(5);
+    let mut current_part = String::with_capacity(32);
+    let mut in_quote = false;
+    let limit = if is_bindd { 4 } else { 3 };
+
+    for c in content.chars() {
+        if parts.len() < limit && c == ',' && !in_quote {
+            parts.push(current_part.trim().to_string());
+            current_part.clear();
+        } else {
+            in_quote ^= c == '"';
+            current_part.push(c);
+        }
+    }
+
+    if !current_part.trim().is_empty() || parts.len() >= limit {
+        parts.push(current_part.trim().to_string());
+    }
+    parts
+}
+
+/// Puts the variables used in `raw` back into `new`, wherever they still stand for the same text.
+fn restore_variables(
+    raw: &str,
+    new: &str,
+    vars: &HashMap<String, String>,
+    sorted_keys: &[String],
+) -> String {
+    let mut result = new.to_string();
+    for word in raw.split_whitespace().filter(|w| w.contains('$')) {
+        let value = resolve_variables(word, vars, sorted_keys);
+        let is_word = |start: usize, end: usize| {
+            !result[..start].ends_with(|c: char| !c.is_whitespace())
+                && !result[end..].starts_with(|c: char| !c.is_whitespace())
+        };
+        let found = (!value.is_empty())
+            .then(|| {
+                result
+                    .match_indices(&value)
+                    .map(|(i, _)| (i, i + value.len()))
+                    .find(|&(start, end)| is_word(start, end))
+            })
+            .flatten();
+        if let Some((start, end)) = found {
+            result.replace_range(start..end, word);
+        }
+    }
+    if resolve_variables(&result, vars, sorted_keys) == new {
+        result
+    } else {
+        new.to_string()
+    }
+}
+
+/// The app shows binds with their variables resolved. Before `fields` (mods, key, dispatcher,
+/// args) replace the bind in `line`, this brings the variables of that line back.
+fn keep_variables_of_line(
+    line: &str,
+    fields: [&str; 4],
+    vars: &HashMap<String, String>,
+) -> [String; 4] {
+    let bind = line.trim_start().strip_prefix("bind");
+    let Some((flags, content)) = bind.and_then(|b| b.split_once('=')) else {
+        return fields.map(str::to_string);
+    };
+    let is_bindd = flags.trim() == "d";
+    let content = content.split('#').next().unwrap_or("");
+    let mut raw = split_bind_fields(content, is_bindd);
+    if is_bindd && raw.len() > 2 {
+        raw.remove(2);
+    }
+
+    let mut sorted_keys: Vec<String> = vars.keys().cloned().collect();
+    sorted_keys.sort_by_key(|k| std::cmp::Reverse(k.len()));
+
+    let mut raw = raw.iter();
+    fields.map(|new| match raw.next() {
+        Some(raw) => restore_variables(raw, new, vars, &sorted_keys),
+        None => new.to_string(),
+    })
+}
+
+/// `fields` (mods, key, dispatcher, args) with the variables used in that line of a
+/// hyprland.conf, for saving the bind somewhere else.
+pub fn keep_variables(path: &Path, line_number: usize, fields: [&str; 4]) -> [String; 4] {
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let line = content.lines().nth(line_number).unwrap_or("");
+    keep_variables_of_line(line, fields, &get_variables().unwrap_or_default())
+}
+
 fn split_comment(line: &str) -> (&str, &str) {
     if let Some(idx) = line.find(" #") {
         (&line[..idx], &line[idx..])
@@ -699,33 +791,8 @@ pub fn parse_config() -> Result<Vec<Keybind>> {
                         resolve_variables(raw_content, ctx.variables, ctx.sorted_keys);
                     let content_clean = resolved_content.split('#').next().unwrap_or("").trim();
 
-                    let mut parts = Vec::with_capacity(5);
-                    let mut current_part = String::with_capacity(32);
-                    let mut in_quote = false;
-                    let mut parts_count = 0;
                     let is_bindd = flags == "d";
-                    let limit = if is_bindd { 4 } else { 3 };
-
-                    for c in content_clean.chars() {
-                        if parts_count < limit {
-                            if c == '"' {
-                                in_quote = !in_quote;
-                                current_part.push(c);
-                            } else if c == ',' && !in_quote {
-                                parts.push(current_part.trim().to_string());
-                                current_part.clear();
-                                parts_count += 1;
-                            } else {
-                                current_part.push(c);
-                            }
-                        } else {
-                            current_part.push(c);
-                        }
-                    }
-
-                    if !current_part.trim().is_empty() || parts_count >= limit {
-                        parts.push(current_part.trim().to_string());
-                    }
+                    let parts = split_bind_fields(content_clean, is_bindd);
 
                     if parts.len() >= 3 {
                         let mods: Arc<str>;
@@ -1283,6 +1350,11 @@ pub fn update_line(
     }
 
     let original_line = &lines[line_number];
+    let [new_mods, new_key, new_dispatcher, new_args] = keep_variables_of_line(
+        original_line,
+        [new_mods, new_key, new_dispatcher, new_args],
+        &get_variables().unwrap_or_default(),
+    );
     let indent_len = original_line
         .chars()
         .take_while(|c| c.is_whitespace())
@@ -1522,11 +1594,25 @@ pub fn update_multiple_lines(path: PathBuf, updates: Vec<BatchUpdate>) -> Result
     let content = std::fs::read_to_string(&path)?;
     let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
 
-    for update in updates {
+    let variables = get_variables().unwrap_or_default();
+
+    for mut update in updates {
         if update.line_number >= lines.len() {
             continue;
         }
         let original_line = &lines[update.line_number];
+        let fields = [
+            update.new_mods.as_str(),
+            update.new_key.as_str(),
+            update.new_dispatcher.as_str(),
+            update.new_args.as_str(),
+        ];
+        [
+            update.new_mods,
+            update.new_key,
+            update.new_dispatcher,
+            update.new_args,
+        ] = keep_variables_of_line(original_line, fields, &variables);
         let indent_len = original_line
             .chars()
             .take_while(|c| c.is_whitespace())
@@ -1539,7 +1625,9 @@ pub fn update_multiple_lines(path: PathBuf, updates: Vec<BatchUpdate>) -> Result
                 let flags = after_bind[..eq_idx].trim();
                 let is_bindd = flags == "d";
                 let mut new_line = if is_bindd {
-                    let desc_str = update.description.as_deref().unwrap_or("");
+                    let old = split_bind_fields(&after_bind[eq_idx + 1..], true);
+                    let old_desc = old.get(2).map_or("", String::as_str);
+                    let desc_str = update.description.as_deref().unwrap_or(old_desc);
                     if update.new_args.trim().is_empty() {
                         format!(
                             "{}bind{} = {}, {}, {}, {}",

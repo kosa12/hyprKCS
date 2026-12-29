@@ -10,6 +10,7 @@ use std::path::PathBuf;
 #[allow(deprecated)]
 pub struct CloneContext {
     pub file_path: PathBuf,
+    pub line_number: usize,
     pub model: gio::ListStore,
     pub toast_overlay: adw::ToastOverlay,
     pub stack: gtk::Stack,
@@ -40,6 +41,7 @@ pub fn create_clone_button(ctx: CloneContext) -> gtk::Button {
     // we'll clone what we need. Since GTK widgets are ref-counted (internally), cloning them is cheap.
 
     let file_path = ctx.file_path.clone();
+    let line_number = ctx.line_number;
     let model = ctx.model.clone();
     let toast_overlay = ctx.toast_overlay.clone();
     let stack = ctx.stack.clone();
@@ -119,6 +121,18 @@ pub fn create_clone_button(ctx: CloneContext) -> gtk::Button {
             (d, a)
         };
 
+        let (new_mods, new_key, new_dispatcher, new_args) = if parser::lua::is_lua_path(&file_path)
+        {
+            (new_mods, new_key, new_dispatcher, new_args)
+        } else {
+            parser::keep_variables(
+                &file_path,
+                line_number,
+                [&new_mods, &new_key, &new_dispatcher, &new_args],
+            )
+            .into()
+        };
+
         if let Err(e) = perform_backup(false) {
             eprintln!("Auto-backup failed: {}", e);
         }
@@ -144,7 +158,10 @@ pub fn create_clone_button(ctx: CloneContext) -> gtk::Button {
             }
             Err(e) => {
                 let toast = adw::Toast::builder()
-                    .title(format!("Error cloning: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!(
+                        "Error cloning: {}",
+                        e
+                    )))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 toast_overlay.add_toast(toast);

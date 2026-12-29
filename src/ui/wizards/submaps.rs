@@ -194,7 +194,10 @@ pub fn create_add_submap_wizard(
                 exit_target,
             ) {
                 let toast = adw::Toast::builder()
-                    .title(format!("Failed to create submap: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!(
+                        "Failed to create submap: {}",
+                        e
+                    )))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 toast_overlay_c.add_toast(toast);
@@ -220,7 +223,10 @@ pub fn create_add_submap_wizard(
                 );
                 if let Err(e) = entry_bind {
                     let toast = adw::Toast::builder()
-                        .title(format!("Submap created without entry key: {}", e))
+                        .title(gtk::glib::markup_escape_text(&format!(
+                            "Submap created without entry key: {}",
+                            e
+                        )))
                         .timeout(crate::config::constants::TOAST_TIMEOUT)
                         .build();
                     toast_overlay_c.add_toast(toast);
@@ -232,7 +238,10 @@ pub fn create_add_submap_wizard(
             reload_keybinds(&model_c);
 
             let toast = adw::Toast::builder()
-                .title(format!("Submap '{}' created successfully", name))
+                .title(gtk::glib::markup_escape_text(&format!(
+                    "Submap '{}' created successfully",
+                    name
+                )))
                 .timeout(crate::config::constants::TOAST_TIMEOUT)
                 .build();
             toast_overlay_c.add_toast(toast);

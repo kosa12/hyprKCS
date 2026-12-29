@@ -26,7 +26,8 @@ Ensure you have the following installed on your system:
 4.  **Verify your changes:**
     - Build: `cargo build`
     - Run: `cargo run`
-    - Test: `cargo test`
+    - Test: `cargo test` (the GUI tests run on an invisible display and need `gtk4-broadwayd`, which is part of GTK 4, and `lua`)
+    - Lint: `cargo clippy --all-targets`
     - Check formatting: `cargo fmt --all -- --check`
 5.  **Commit your changes.** Keep commit messages clear and concise.
 6.  **Push to your fork** and [submit a Pull Request](https://github.com/kosa12/hyprKCS/pulls).

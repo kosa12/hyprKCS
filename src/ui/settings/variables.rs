@@ -1,5 +1,6 @@
 use crate::parser::{self, Variable};
 use crate::ui::utils::components::*;
+use gtk::glib;
 use gtk4 as gtk;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -631,8 +632,8 @@ fn refresh_list_ui(
 
             for var in vars {
                 let row = adw::ActionRow::builder()
-                    .title(&*var.name) // name already has $ usually, display as is
-                    .subtitle(&*var.value)
+                    .title(glib::markup_escape_text(&var.name))
+                    .subtitle(glib::markup_escape_text(&var.value))
                     .selectable(false)
                     .activatable(true) // Clicking row edits it
                     .build();
@@ -787,7 +788,7 @@ fn refresh_list_ui(
         }
         Err(e) => {
             let row = adw::ActionRow::builder()
-                .title(format!("Error: {}", e))
+                .title(gtk::glib::markup_escape_text(&format!("Error: {}", e)))
                 .css_classes(vec!["error".to_string()])
                 .build();
             list_box.append(&row);

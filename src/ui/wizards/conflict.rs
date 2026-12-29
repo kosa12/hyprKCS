@@ -8,7 +8,9 @@ use crate::ui::views::create_edit_view;
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
 use libadwaita as adw;
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub fn get_conflict_groups(model: &gio::ListStore) -> Vec<Vec<KeybindObject>> {
@@ -228,22 +230,31 @@ pub fn create_conflict_wizard(
 
             if let Err(e) = parser::remove_bind(&bind) {
                 let toast = adw::Toast::builder()
-                    .title(format!("Error: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!("Error: {}", e)))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 toast_overlay.add_toast(toast);
             } else {
+                // The rows are outdated until the reload is done, a click could hit another bind
+                wizard_container.set_sensitive(false);
+                let handler = Rc::new(Cell::new(None));
+                let handler_c = handler.clone();
+                handler.set(Some(model_c.connect_items_changed(move |m, _, _, _| {
+                    if let Some(id) = handler_c.take() {
+                        m.disconnect(id);
+                    }
+                    wizard_container.set_sensitive(true);
+                    refresh_wizard(
+                        &stack,
+                        m,
+                        &column_view,
+                        &selection_model,
+                        &toast_overlay,
+                        &wizard_container,
+                        actual_index,
+                    );
+                })));
                 crate::ui::utils::reload_keybinds(&model_c);
-
-                refresh_wizard(
-                    &stack,
-                    &model_c,
-                    &column_view,
-                    &selection_model,
-                    &toast_overlay,
-                    &wizard_container,
-                    actual_index,
-                );
             }
         });
 

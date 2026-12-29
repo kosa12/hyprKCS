@@ -160,7 +160,7 @@ fn test_bulk_replace_dispatcher() {
                 bind.line_number,
                 &bind.mods,
                 &bind.key,
-                &new_disp,
+                new_disp,
                 &bind.args,
                 None,
                 None,

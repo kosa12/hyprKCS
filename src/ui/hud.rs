@@ -130,16 +130,29 @@ fn update_keybind_list(container: &gtk::Box) {
 
             row.append(
                 &gtk::Label::builder()
-                    .label(glib::markup_escape_text(&key_text))
+                    .label(key_text)
                     .css_classes(["hud-keys"])
                     .halign(gtk::Align::Start)
                     .hexpand(true)
                     .build(),
             );
 
+            // Lua arguments are source code, a single string reads better without its quotes
+            let action = kb
+                .args
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .filter(|s| !s.contains('"'))
+                .unwrap_or(&kb.args);
+            let action = if action.is_empty() {
+                &*kb.dispatcher
+            } else {
+                action
+            };
+
             row.append(
                 &gtk::Label::builder()
-                    .label(glib::markup_escape_text(&kb.args))
+                    .label(action)
                     .css_classes(["hud-action"])
                     .halign(gtk::Align::End)
                     .build(),

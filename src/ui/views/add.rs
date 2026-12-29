@@ -409,7 +409,7 @@ pub fn create_add_view(
             }
             Err(e) => {
                 let toast = adw::Toast::builder()
-                    .title(format!("Error: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!("Error: {}", e)))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 toast_overlay_clone.add_toast(toast);
@@ -522,7 +522,10 @@ pub fn create_add_view(
         if let Some(conflict) = check_conflict(&mods, &key, submap_check, None, &model_c, &variables) {
             conflict_target_label_c.set_label(&format!(
                 "Dispatcher: {}\nArgs: {}\nFile: {}:{}",
-                conflict.dispatcher, conflict.args, conflict.file, conflict.line
+                conflict.dispatcher,
+                conflict.args,
+                conflict.file,
+                conflict.line + 1
             ));
 
             // Populate suggestions

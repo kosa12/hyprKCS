@@ -290,6 +290,7 @@ pub fn create_edit_view(
     };
     let clone_ctx = CloneContext {
         file_path: clone_target,
+        line_number,
         model: model.clone(),
         toast_overlay: toast_overlay.clone(),
         stack: stack.clone(),
@@ -537,6 +538,11 @@ pub fn create_edit_view(
                 )
             } else if submap_changed {
                 // Delete then Add
+                let [new_mods, new_key, new_dispatcher, new_args] = parser::keep_variables(
+                    &file_path,
+                    line_number,
+                    [&new_mods, &new_key, &new_dispatcher, &new_args],
+                );
                 match parser::delete_keybind(file_path.clone(), line_number) {
                     Ok(_) => parser::add_keybind(
                         file_path.clone(),
@@ -560,7 +566,8 @@ pub fn create_edit_view(
                     &new_key,
                     &new_dispatcher,
                     &new_args,
-                    if desc.is_empty() { None } else { Some(desc) },
+                    // An empty one removes the comment, None would keep it
+                    (!desc.is_empty() || original_bind.description.is_some()).then_some(desc),
                     Some(new_flag),
                 )
             };
@@ -611,7 +618,7 @@ pub fn create_edit_view(
                 }
                 Err(e) => {
                     let toast = adw::Toast::builder()
-                        .title(format!("Error: {}", e))
+                        .title(gtk::glib::markup_escape_text(&format!("Error: {}", e)))
                         .timeout(crate::config::constants::TOAST_TIMEOUT)
                         .build();
                     toast_overlay_clone.add_toast(toast);
@@ -734,7 +741,10 @@ pub fn create_edit_view(
         if let Some(conflict) = check_conflict(&final_mods, &new_key, submap_check, Some((&file_path_str_c, line_number)), &model_c, &variables) {
             conflict_target_label_c.set_label(&format!(
                 "Dispatcher: {}\nArgs: {}\nFile: {}:{}",
-                conflict.dispatcher, conflict.args, conflict.file, conflict.line
+                conflict.dispatcher,
+                conflict.args,
+                conflict.file,
+                conflict.line + 1
             ));
 
             // Populate suggestions
@@ -797,7 +807,7 @@ pub fn create_edit_view(
             }
             Err(e) => {
                 let toast = adw::Toast::builder()
-                    .title(format!("Error: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!("Error: {}", e)))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 toast_overlay_clone.add_toast(toast);

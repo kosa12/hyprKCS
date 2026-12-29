@@ -21,7 +21,7 @@ pub fn get_installed_apps() -> Vec<AppInfo> {
     }
 
     let mut result: Vec<AppInfo> = apps.into_values().collect();
-    result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    result.sort_by_key(|a| a.name.to_lowercase());
     result
 }
 
