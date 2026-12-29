@@ -17,7 +17,8 @@ validpgpkeys=('D2059131FDE2EECC7C90A549F2CB939C8AA67892')
 
 pkgver() {
     cd "$srcdir/${pkgname%-git}"
-    printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    # Starts with the release tag so builds never sort below the pkgver above (1.25.6.r1.g6319243)
+    git describe --long --tags --abbrev=7 --match 'v[0-9]*' | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
 }
 
 prepare() {
