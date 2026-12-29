@@ -19,7 +19,7 @@
         {
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "hyprkcs";
-            version = "1.26.0";
+            version = "1.26.1";
 
             src = let
               fs = pkgs.lib.fileset;
