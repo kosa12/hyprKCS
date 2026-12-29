@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub mod input;
+pub mod lua;
 
 #[derive(Debug, Clone)]
 pub struct Keybind {
@@ -33,7 +34,7 @@ pub fn get_config_path() -> Result<PathBuf> {
     if let Ok(env_path) = std::env::var("HYPRKCS_CONFIG") {
         let path = expand_tilde(&env_path);
         if path.is_dir() {
-            return Ok(path.join(crate::config::constants::HYPRLAND_CONF));
+            return Ok(main_config_in(&path));
         }
         return Ok(path);
     }
@@ -45,7 +46,7 @@ pub fn get_config_path() -> Result<PathBuf> {
             let path = expand_tilde(&alt_path);
             // If user pointed to a folder, append default config name
             if path.is_dir() {
-                return Ok(path.join(crate::config::constants::HYPRLAND_CONF));
+                return Ok(main_config_in(&path));
             }
             return Ok(path);
         }
@@ -53,8 +54,17 @@ pub fn get_config_path() -> Result<PathBuf> {
 
     let mut path = config_dir().context("Could not find config directory")?;
     path.push(crate::config::constants::HYPR_DIR);
-    path.push(crate::config::constants::HYPRLAND_CONF);
-    Ok(path)
+    Ok(main_config_in(&path))
+}
+
+/// Hyprland prefers `hyprland.lua` over `hyprland.conf` when both exist.
+fn main_config_in(dir: &Path) -> PathBuf {
+    let lua = dir.join(crate::config::constants::HYPRLAND_LUA);
+    if lua.exists() {
+        lua
+    } else {
+        dir.join(crate::config::constants::HYPRLAND_CONF)
+    }
 }
 
 fn expand_tilde(path_str: &str) -> PathBuf {
@@ -484,6 +494,8 @@ struct CacheState {
     mtimes: HashMap<PathBuf, std::time::SystemTime>,
     sizes: HashMap<PathBuf, u64>,
     main_path: PathBuf,
+    /// Options set through `hl.config` in a Lua config.
+    lua_settings: HashMap<String, String>,
 }
 
 static GLOBAL_CACHE: Mutex<Option<Arc<CacheState>>> = Mutex::new(None);
@@ -530,12 +542,58 @@ fn get_valid_cache() -> Result<Option<Arc<CacheState>>> {
     Ok(Some(snapshot))
 }
 
+/// Cached evaluation of a Lua config, refreshed when one of its files changed.
+fn load_lua_config(main_path: PathBuf) -> Result<Arc<CacheState>> {
+    if let Some(cache) = get_valid_cache()? {
+        return Ok(cache);
+    }
+
+    let evaluation = lua::evaluate(&main_path)?;
+    let keybinds = evaluation.keybinds();
+    if keybinds.is_empty() && !evaluation.errors.is_empty() {
+        return Err(anyhow::anyhow!(evaluation.errors.join("\n")));
+    }
+    for error in &evaluation.errors {
+        eprintln!("Lua config: {}", error);
+    }
+
+    let mut mtimes = HashMap::new();
+    let mut sizes = HashMap::new();
+    for path in evaluation.files.iter().chain(&evaluation.dirs) {
+        if let Ok(metadata) = std::fs::metadata(path) {
+            let mtime = metadata
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            mtimes.insert(path.clone(), mtime);
+            sizes.insert(path.clone(), metadata.len());
+        }
+    }
+
+    let cache = Arc::new(CacheState {
+        keybinds,
+        variables: HashMap::new(),
+        defined_variables: Vec::new(),
+        loaded_files: evaluation.files,
+        mtimes,
+        sizes,
+        main_path,
+        lua_settings: evaluation.settings,
+    });
+    if let Ok(mut guard) = GLOBAL_CACHE.lock() {
+        *guard = Some(cache.clone());
+    }
+    Ok(cache)
+}
+
 pub fn parse_config() -> Result<Vec<Keybind>> {
+    let main_path = get_config_path()?;
+    if lua::is_lua_path(&main_path) {
+        return Ok(load_lua_config(main_path)?.keybinds.clone());
+    }
     if let Some(cache) = get_valid_cache()? {
         return Ok(cache.keybinds.clone());
     }
 
-    let main_path = get_config_path()?;
     let data = load_config_data()?;
     let variables = data.variables;
     let file_cache = data.file_cache;
@@ -809,6 +867,7 @@ pub fn parse_config() -> Result<Vec<Keybind>> {
         mtimes,
         sizes,
         main_path,
+        lua_settings: HashMap::new(),
     });
 
     if let Ok(mut guard) = GLOBAL_CACHE.lock() {
@@ -819,6 +878,10 @@ pub fn parse_config() -> Result<Vec<Keybind>> {
 }
 
 pub fn get_variables() -> Result<HashMap<String, String>> {
+    // `$variables` only exist in hyprland.conf
+    if lua::is_lua_config() {
+        return Ok(HashMap::new());
+    }
     if let Some(cache) = get_valid_cache()? {
         return Ok(cache.variables.clone());
     }
@@ -827,6 +890,9 @@ pub fn get_variables() -> Result<HashMap<String, String>> {
 }
 
 pub fn get_defined_variables() -> Result<Vec<Variable>> {
+    if lua::is_lua_config() {
+        return Ok(Vec::new());
+    }
     if let Some(cache) = get_valid_cache()? {
         return Ok(cache.defined_variables.clone());
     }
@@ -835,6 +901,10 @@ pub fn get_defined_variables() -> Result<Vec<Variable>> {
 }
 
 pub fn get_loaded_files() -> Result<Vec<PathBuf>> {
+    let main_path = get_config_path()?;
+    if lua::is_lua_path(&main_path) {
+        return Ok(load_lua_config(main_path)?.loaded_files.clone());
+    }
     if let Some(cache) = get_valid_cache()? {
         return Ok(cache.loaded_files.clone());
     }
@@ -906,6 +976,9 @@ fn replace_variable_in_content(content: &str, old_name: &str, new_name: &str) ->
 }
 
 pub fn rename_variable_references(old_name: &str, new_name: &str) -> Result<usize> {
+    if lua::is_lua_config() {
+        return Ok(0);
+    }
     let files = get_loaded_files()?;
     let mut count = 0;
     let mut modified_any = false;
@@ -932,6 +1005,9 @@ pub fn rename_variable_references(old_name: &str, new_name: &str) -> Result<usiz
 }
 
 pub fn count_variable_references(name: &str) -> Result<usize> {
+    if lua::is_lua_config() {
+        return Ok(0);
+    }
     let files = get_loaded_files()?;
     let mut count = 0;
 
@@ -959,6 +1035,9 @@ pub fn count_variable_references(name: &str) -> Result<usize> {
 }
 
 pub fn inline_variable_references(name: &str, value: &str) -> Result<usize> {
+    if lua::is_lua_config() {
+        return Ok(0);
+    }
     let files = get_loaded_files()?;
     let mut count = 0;
     let mut modified_any = false;
@@ -1014,6 +1093,9 @@ pub fn inline_variable_references(name: &str, value: &str) -> Result<usize> {
 /// Finds occurrences of a literal value in keybind lines and replaces them with a variable reference.
 /// Returns the total number of actual replacements made across all configuration files.
 pub fn refactor_hardcoded_references(value: &str, variable_name: &str) -> Result<usize> {
+    if lua::is_lua_config() {
+        return Ok(0);
+    }
     let files = get_loaded_files()?;
     let mut count = 0;
 
@@ -1089,6 +1171,10 @@ pub fn refactor_hardcoded_references(value: &str, variable_name: &str) -> Result
 }
 
 pub fn write_lines<P: AsRef<Path>>(path: P, lines: &[String]) -> Result<()> {
+    // Everything that ends up here writes hyprland.conf syntax.
+    if lua::is_lua_path(path.as_ref()) {
+        return Err(anyhow::anyhow!("This cannot be changed in a Lua config"));
+    }
     let mut content = lines.join("\n");
     if !content.is_empty() {
         content.push('\n');
@@ -1261,6 +1347,9 @@ pub fn create_submap_block(
     reset_key: Option<&str>,
     exit_target: &str,
 ) -> Result<()> {
+    if lua::is_lua_path(&path) {
+        return lua::create_submap(name, reset_key, exit_target);
+    }
     let content = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = if content.is_empty() {
         vec![]
@@ -1303,6 +1392,17 @@ pub fn add_keybind(
     description: Option<String>,
     flags: &str,
 ) -> Result<usize> {
+    if lua::is_lua_path(&path) {
+        return lua::add_bind(lua::LuaEdit {
+            mods: mods.to_string(),
+            key: key.to_string(),
+            dispatcher: dispatcher.to_string(),
+            args: args.to_string(),
+            submap,
+            description,
+            flags: Some(flags.to_string()),
+        });
+    }
     let content = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = if content.is_empty() {
         vec![]
@@ -1387,6 +1487,15 @@ pub fn add_keybind(
         lines.push(new_line);
         write_lines(&path, &lines)?;
         Ok(lines.len() - 1)
+    }
+}
+
+/// Deletes a keybind from whichever kind of config is active.
+pub fn remove_bind(bind: &Keybind) -> Result<()> {
+    if lua::is_lua_config() {
+        lua::remove_bind(bind)
+    } else {
+        delete_keybind(bind.file_path.clone(), bind.line_number)
     }
 }
 

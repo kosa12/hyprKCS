@@ -380,6 +380,10 @@ pub fn create_add_view(
             }
         };
 
+        if let Err(e) = perform_backup(false) {
+            eprintln!("Auto-backup failed: {}", e);
+        }
+
         let config_path = parser::get_config_path().unwrap();
         match parser::add_keybind(
             config_path.clone(),
@@ -393,10 +397,6 @@ pub fn create_add_view(
         ) {
             Ok(_) => {
                 reload_keybinds(&model_clone);
-
-                if let Err(e) = perform_backup(false) {
-                    eprintln!("Auto-backup failed: {}", e);
-                }
 
                 let toast = adw::Toast::builder()
                     .title("Keybind added successfully")

@@ -5,6 +5,8 @@ use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S";
+
 fn expand_tilde(path_str: &str) -> PathBuf {
     if let Some(stripped) = path_str.strip_prefix("~/") {
         if let Some(home) = dirs::home_dir() {
@@ -18,7 +20,25 @@ fn expand_tilde(path_str: &str) -> PathBuf {
     PathBuf::from(path_str)
 }
 
-fn get_backup_root(config: Option<&StyleConfig>) -> Result<PathBuf> {
+/// Folder that backups are taken from and restored to, plus the main config file in it.
+fn get_config_root() -> Result<(PathBuf, PathBuf)> {
+    let config_path = std::path::absolute(crate::parser::get_config_path()?)?;
+    let root = config_path
+        .parent()
+        .context("Config path has no parent folder")?
+        .to_path_buf();
+    Ok((root, config_path))
+}
+
+/// A config file directly in $HOME or ~/.config must not make us copy everything next to it.
+fn is_shared_dir(dir: &Path) -> bool {
+    [dirs::home_dir(), dirs::config_dir()]
+        .iter()
+        .flatten()
+        .any(|d| d.starts_with(dir))
+}
+
+pub fn get_backup_root(config: Option<&StyleConfig>) -> Result<PathBuf> {
     // 1. Check CLI/Env override
     if let Ok(env_path) = std::env::var("HYPRKCS_BACKUP_PATH") {
         return Ok(expand_tilde(&env_path));
@@ -42,13 +62,32 @@ fn get_backup_root(config: Option<&StyleConfig>) -> Result<PathBuf> {
         }
     }
 
-    // 3. Default
-    let config_dir = dirs::config_dir().context("Could not find config directory")?;
-    Ok(config_dir
-        .join(constants::HYPR_DIR)
-        .join(constants::BACKUP_DIR))
+    // 3. Default: next to the config
+    let (config_root, _) = get_config_root()?;
+    if is_shared_dir(&config_root) {
+        let config_dir = dirs::config_dir().context("Could not find config directory")?;
+        return Ok(config_dir
+            .join(constants::HYPRKCS_DIR)
+            .join(constants::BACKUP_DIR));
+    }
+    Ok(config_root.join(constants::BACKUP_DIR))
 }
 
+/// Whether a folder name is one we generate: `2026-01-26_12-00-01`, the same with a `-1` suffix,
+/// or the unix timestamp used by old versions.
+fn is_backup_name(name: &str) -> bool {
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if name.len() >= 9 && is_digits(name) {
+        return true;
+    }
+    let (Some(stamp), Some(suffix)) = (name.get(..19), name.get(19..)) else {
+        return false;
+    };
+    chrono::NaiveDateTime::parse_from_str(stamp, TIMESTAMP_FORMAT).is_ok()
+        && (suffix.is_empty() || suffix.strip_prefix('-').is_some_and(is_digits))
+}
+
+/// Call this before changing the config, so the backup holds the state to go back to.
 pub fn perform_backup(force: bool) -> Result<String> {
     let config = StyleConfig::load();
 
@@ -56,111 +95,146 @@ pub fn perform_backup(force: bool) -> Result<String> {
         return Ok("Auto-backup disabled".to_string());
     }
 
-    let config_dir = dirs::config_dir().context("Could not find config directory")?;
-    let hypr_dir = config_dir.join(constants::HYPR_DIR);
-    let backup_root = get_backup_root(Some(&config))?;
+    let (count, name) = create_backup(&config)?;
+    prune_if_enabled(&config);
 
-    let now = Local::now();
-    let timestamp = now.format("%Y-%m-%d_%H-%M-%S").to_string();
-    let current_backup_dir = backup_root.join(&timestamp);
+    Ok(format!("Backed up {} files to {}", count, name))
+}
 
-    fs::create_dir_all(&current_backup_dir)?;
+/// Copies the config into a new backup folder. Fails if any file could not be copied.
+fn create_backup(config: &StyleConfig) -> Result<(usize, String)> {
+    let (config_root, config_path) = get_config_root()?;
+    let backup_root = std::path::absolute(get_backup_root(Some(config))?)?;
+    fs::create_dir_all(&backup_root)?;
+
+    let timestamp = Local::now().format(TIMESTAMP_FORMAT).to_string();
+    let mut name = timestamp.clone();
+    let mut suffix = 0;
+    // Two backups in the same second must not be merged into one folder
+    while let Err(e) = fs::create_dir(backup_root.join(&name)) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e.into());
+        }
+        suffix += 1;
+        name = format!("{}-{}", timestamp, suffix);
+    }
+    let dest_root = backup_root.join(&name);
 
     let mut count = 0;
     let mut errors = Vec::new();
 
     fn backup_recursive(
         current_dir: &Path,
-        hypr_root: &Path,
+        dest_dir: &Path,
         backup_root: &Path,
-        count: &mut i32,
+        count: &mut usize,
         errors: &mut Vec<String>,
-    ) -> Result<()> {
-        // Optimization: read_dir errors if dir missing, so we don't need explicit exists() check
-        // unless we want to suppress that specific error.
-        // But since we are recursing into existing dirs, it should be fine.
-        // However, the initial call passes hypr_dir which might be missing? (Unlikely for valid config)
-
-        match fs::read_dir(current_dir) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry?;
-                    let path = entry.path();
-                    let file_name = entry.file_name();
-                    let file_name_str = file_name.to_string_lossy();
-
-                    // Skip backup directory and hidden files/directories (like .git)
-                    if file_name == constants::BACKUP_DIR || file_name_str.starts_with('.') {
-                        continue;
-                    }
-
-                    if path.is_dir() {
-                        // Recursively backup subdirectories
-                        backup_recursive(&path, hypr_root, backup_root, count, errors)?;
-                    } else {
-                        // Backup file
-                        if let Ok(rel_path) = path.strip_prefix(hypr_root) {
-                            let dest = backup_root.join(rel_path);
-
-                            if let Some(parent) = dest.parent() {
-                                if let Err(e) = fs::create_dir_all(parent) {
-                                    errors.push(format!(
-                                        "Failed to create parent dir for {:?}: {}",
-                                        dest, e
-                                    ));
-                                    continue;
-                                }
-                            }
-
-                            if let Err(e) = fs::copy(&path, &dest) {
-                                errors.push(format!("Failed to backup {:?}: {}", path, e));
-                            } else {
-                                *count += 1;
-                            }
-                        }
-                    }
-                }
+    ) {
+        let entries = match fs::read_dir(current_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => {
+                errors.push(format!("Failed to read {:?}: {}", current_dir, e));
+                return;
             }
-            Err(_) => {
-                // If directory doesn't exist or permission denied, just skip
-                return Ok(());
+        };
+
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    errors.push(format!("Failed to read {:?}: {}", current_dir, e));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let file_name = entry.file_name();
+            let file_name_str = file_name.to_string_lossy();
+
+            // Skip backups and hidden files/directories (like .git)
+            if file_name == constants::BACKUP_DIR
+                || file_name_str.starts_with('.')
+                || path == backup_root
+                || (current_dir == backup_root && is_backup_name(&file_name_str))
+            {
+                continue;
+            }
+
+            // Dangling symlink, there is nothing to save
+            if !path.exists() {
+                continue;
+            }
+
+            let dest = dest_dir.join(&file_name);
+            if path.is_dir() {
+                backup_recursive(&path, &dest, backup_root, count, errors);
+            } else if let Err(e) = copy_file(&path, &dest) {
+                errors.push(format!("Failed to backup {:?}: {}", path, e));
+            } else {
+                *count += 1;
             }
         }
-        Ok(())
     }
 
-    if let Err(e) = backup_recursive(
-        &hypr_dir,
-        &hypr_dir,
-        &current_backup_dir,
-        &mut count,
-        &mut errors,
-    ) {
-        eprintln!("Backup process encountered error: {}", e);
+    if is_shared_dir(&config_root) {
+        if let Some(file_name) = config_path.file_name().filter(|_| config_path.exists()) {
+            match copy_file(&config_path, &dest_root.join(file_name)) {
+                Ok(()) => count += 1,
+                Err(e) => errors.push(format!("Failed to backup {:?}: {}", config_path, e)),
+            }
+        }
+    } else {
+        backup_recursive(
+            &config_root,
+            &dest_root,
+            &backup_root,
+            &mut count,
+            &mut errors,
+        );
     }
 
     if !errors.is_empty() {
         for err in &errors {
             eprintln!("{}", err);
         }
+        anyhow::bail!(
+            "{} files could not be backed up ({})",
+            errors.len(),
+            errors[0]
+        );
     }
 
-    if config.max_backups_enabled {
-        if let Err(e) = prune_backups(&backup_root, config.max_backups_count as usize) {
-            eprintln!("Failed to prune backups: {}", e);
-        }
-    }
-
-    Ok(format!("Backed up {} files to {}", count, timestamp))
+    Ok((count, name))
 }
 
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::copy(from, to).map(|_| ())
+}
+
+fn prune_if_enabled(config: &StyleConfig) {
+    if !config.max_backups_enabled {
+        return;
+    }
+    let max_count = config.max_backups_count.max(1) as usize;
+    if let Err(e) = get_backup_root(Some(config)).and_then(|root| prune_backups(&root, max_count)) {
+        eprintln!("Failed to prune backups: {}", e);
+    }
+}
+
+/// Backs up the current files first, so a restore can be undone.
 pub fn restore_backup(backup_path: &Path) -> Result<String> {
     if !backup_path.exists() || !backup_path.is_dir() {
         return Err(anyhow::anyhow!("Invalid backup path"));
     }
 
-    let config_dir = dirs::config_dir().context("Could not find config directory")?;
-    let hypr_dir = config_dir.join(constants::HYPR_DIR);
+    let (hypr_dir, _) = get_config_root()?;
+
+    let config = StyleConfig::load();
+    let (_, saved_as) =
+        create_backup(&config).context("Nothing restored, could not save the current files")?;
 
     let mut restored_count = 0;
     let mut errors = Vec::new();
@@ -216,6 +290,9 @@ pub fn restore_backup(backup_path: &Path) -> Result<String> {
         return Err(anyhow::anyhow!("Restore process encountered error: {}", e));
     }
 
+    crate::parser::invalidate_parser_cache();
+    prune_if_enabled(&config);
+
     if !errors.is_empty() {
         for err in &errors {
             eprintln!("{}", err);
@@ -227,14 +304,16 @@ pub fn restore_backup(backup_path: &Path) -> Result<String> {
         ));
     }
 
-    Ok(format!("Restored {} files successfully", restored_count))
+    Ok(format!(
+        "Restored {} files successfully, previous files saved as {}",
+        restored_count, saved_as
+    ))
 }
 
 use similar::{ChangeTag, TextDiff};
 
 pub fn generate_diff(backup_path: &Path) -> Result<String> {
-    let config_dir = dirs::config_dir().context("Could not find config directory")?;
-    let hypr_dir = config_dir.join(constants::HYPR_DIR);
+    let (hypr_dir, _) = get_config_root()?;
 
     let mut diff_output = String::new();
     let mut errors = Vec::new();
@@ -330,6 +409,11 @@ fn prune_backups(backup_root: &Path, max_count: usize) -> Result<()> {
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_dir())
+        // The folder can be shared with other things, never delete those
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| is_backup_name(&n.to_string_lossy()))
+        })
         .collect();
 
     // Sort by name (which is timestamp, so lexicographical sort works for ISO-like dates)

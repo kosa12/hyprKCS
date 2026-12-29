@@ -129,7 +129,11 @@ pub fn create_submaps_page(
         if submaps.is_empty() {
             let row = adw::ActionRow::builder()
                 .title("No Submaps Detected")
-                .subtitle("Submaps are defined using 'submap = name' in your config.")
+                .subtitle(if crate::parser::lua::is_lua_config() {
+                    "Submaps are defined using hl.define_submap() in your config."
+                } else {
+                    "Submaps are defined using 'submap = name' in your config."
+                })
                 .build();
             list_group.add(&row);
             added_rows.borrow_mut().push(row.upcast());

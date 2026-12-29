@@ -1,4 +1,12 @@
 pub fn execute_keybind(dispatcher: &str, args: &str) {
+    if crate::parser::lua::is_lua_config() {
+        match crate::parser::lua::action_code(dispatcher, args) {
+            Ok(code) => execute_hyprctl(&["dispatch", &code]),
+            Err(e) => eprintln!("Cannot execute keybind: {}", e),
+        }
+        return;
+    }
+
     let variables = crate::parser::get_variables().unwrap_or_default();
 
     let mut resolved_dispatcher = dispatcher.to_string();

@@ -4,7 +4,7 @@ use gtk4 as gtk;
 
 #[allow(deprecated)]
 pub fn setup_dispatcher_completion(entry: &gtk::Entry) {
-    let dispatchers = [
+    let conf_dispatchers = [
         "exec",
         "execr",
         "pass",
@@ -55,6 +55,15 @@ pub fn setup_dispatcher_completion(entry: &gtk::Entry) {
         "sendshortcut",
         "sendkeystate",
     ];
+    let dispatchers = if crate::parser::lua::is_lua_config() {
+        ["exec", "execr"]
+            .iter()
+            .chain(&crate::parser::lua::LUA_DISPATCHERS)
+            .copied()
+            .collect()
+    } else {
+        conf_dispatchers.to_vec()
+    };
 
     let list_store = gtk::ListStore::new(&[glib::Type::STRING]);
     for dispatcher in dispatchers {
@@ -195,6 +204,30 @@ fn gdk_to_hypr_key(key: gdk::Key) -> String {
     }
 }
 
+/// Switches to a submap with only a dummy bind, so recorded keys do not trigger real binds.
+/// Synchronous: the submap has to be active before we start accepting key input.
+fn start_blocking_binds() {
+    if crate::parser::lua::is_lua_config() {
+        execute_hyprctl_sync(&[
+            "eval",
+            r#"hyprkcs_submap = hl.get_current_submap(); hl.define_submap("hyprkcs_blocking", function() hyprkcs_bind = hl.bind("code:248", hl.dsp.no_op()) end); hl.dispatch(hl.dsp.submap("hyprkcs_blocking"))"#,
+        ]);
+    } else {
+        execute_hyprctl_sync(&["--batch", "keyword submap hyprkcs_blocking ; keyword bind , code:248, exec, true ; keyword submap reset ; dispatch submap hyprkcs_blocking"]);
+    }
+}
+
+fn stop_blocking_binds() {
+    if crate::parser::lua::is_lua_config() {
+        execute_hyprctl(&[
+            "eval",
+            r#"hl.dispatch(hl.dsp.submap(hyprkcs_submap ~= "" and hyprkcs_submap or "reset")); if hyprkcs_bind then hyprkcs_bind:remove(); hyprkcs_bind = nil end"#,
+        ]);
+    } else {
+        execute_hyprctl(&["reload"]);
+    }
+}
+
 pub fn setup_key_recorder(container: &gtk::Box, entry_mods: &gtk::Entry, entry_key: &gtk::Entry) {
     let record_btn = gtk::Button::builder()
         .label("Record Combo")
@@ -232,14 +265,11 @@ pub fn setup_key_recorder(container: &gtk::Box, entry_mods: &gtk::Entry, entry_k
         if btn.label().is_some_and(|l| l == "Listening...") {
             btn.set_label("Record Combo");
             btn.remove_css_class("suggested-action");
-            execute_hyprctl(&["reload"]);
+            stop_blocking_binds();
             return;
         }
 
-        // Define the submap with a dummy bind and immediately dispatch to it.
-        // Uses the synchronous variant so the submap is guaranteed active
-        // before we show "Listening..." and start accepting key input.
-        execute_hyprctl_sync(&["--batch", "keyword submap hyprkcs_blocking ; keyword bind , code:248, exec, true ; keyword submap reset ; dispatch submap hyprkcs_blocking"]);
+        start_blocking_binds();
 
         btn.set_label("Listening...");
         btn.add_css_class("suggested-action");
@@ -301,7 +331,7 @@ pub fn setup_key_recorder(container: &gtk::Box, entry_mods: &gtk::Entry, entry_k
 
         record_btn.set_label("Record Combo");
         record_btn.remove_css_class("suggested-action");
-        execute_hyprctl(&["reload"]);
+        stop_blocking_binds();
 
         glib::Propagation::Stop
     };

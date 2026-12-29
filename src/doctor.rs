@@ -140,6 +140,20 @@ pub fn run_doctor(fix: bool) {
                     }
                     Err(e) => println!("{} Parser: Failed to parse config ({})", fail, e),
                 }
+
+                if crate::parser::lua::is_lua_path(&path) {
+                    match crate::parser::lua::config_errors() {
+                        Ok(errors) if errors.is_empty() => {
+                            println!("{} Lua Config: Evaluated without errors", pass)
+                        }
+                        Ok(errors) => {
+                            for error in errors {
+                                println!("{} Lua Config: {}", warn, error);
+                            }
+                        }
+                        Err(e) => println!("{} Lua Config: {}", fail, e),
+                    }
+                }
             } else {
                 println!("{} Config File: Not found at {:?}", fail, path);
             }
@@ -223,8 +237,7 @@ pub fn run_doctor(fix: bool) {
         Err(_) => println!("{} Input Devices: Skipped (hyprctl not found)", warn),
     }
 
-    if let Some(config_dir) = dirs::config_dir() {
-        let backup_dir = config_dir.join("hypr/backups");
+    if let Ok(backup_dir) = crate::ui::utils::get_backup_root(None) {
         if backup_dir.exists() {
             match fs::metadata(&backup_dir) {
                 Ok(meta) => {

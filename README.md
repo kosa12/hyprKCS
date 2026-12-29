@@ -25,7 +25,7 @@
 
 ## Overview
 
-hyprKCS provides a simple and intuitive interface to view, edit, and manage your Hyprland keybinds. It automatically parses your `hyprland.conf` (and any sourced files), detects conflicts, and allows you to make changes safely.
+hyprKCS provides a simple and intuitive interface to view, edit, and manage your Hyprland keybinds. It automatically parses your `hyprland.lua` or `hyprland.conf` (and any required or sourced files), detects conflicts, and allows you to make changes safely.
 
 > [!NOTE]
 > hyprKCS runs as a **Layer-Shell surface** (Overlay).
@@ -40,6 +40,7 @@ hyprKCS provides a simple and intuitive interface to view, edit, and manage your
 ## Features
 
 - **Native GTK4 Interface**: Integrates seamlessly with your system theme, supporting both light and dark modes via Libadwaita.
+- **Lua Config Support**: Reads and edits keybinds of Hyprland's Lua config, including binds created in loops, wrappers and modules. See [Lua Config](#lua-config).
 - **Real-time Fuzzy Search**: Instantly find keybinds as you type.
 - **Advanced Search Syntax**: Use tags like `mod:`, `key:`, `action:`, or `desc:` to filter keybinds with precision.
 - **Native XKB Support & Dynamic Layouts**: The visual keyboard map now uses `libxkbcommon` to automatically resolve and display key labels based on your actual Hyprland configuration. It perfectly supports Dvorak, Colemak, Workman, AZERTY, and other non-QWERTY layouts with zero configuration.
@@ -248,8 +249,9 @@ Quickly update multiple keybinds at once (e.g., swapping `SUPER` for `ALT` or ch
 **Backup and Restore**
 
 Safely manage your configuration versions.
-- **Full Tree Backup**: Backs up your entire `~/.config/hypr` directory recursively, preserving folder structures and external scripts.
-- **Interactive Restore**: Access the Restore menu from Settings to see all available timestamped backups.
+- **Full Tree Backup**: Backs up the folder your config is in (`~/.config/hypr` by default) recursively, preserving folder structures and scripts. If the config file sits directly in your home folder or `~/.config`, only that file is backed up.
+- **Automatic Backups**: Taken right before each change, so the newest backup always holds the state to go back to.
+- **Interactive Restore**: Access the Restore menu from Settings to see all available timestamped backups. Your current files are backed up first, so a restore can be undone.
 - **Visual Diffs**: Before restoring, click "View Diff" to see a color-coded comparison (additions/removals) between the backup and your current files.
 - **One-Click Recovery**: Restore your entire setup instantly if a change breaks your workflow.
 
@@ -274,7 +276,7 @@ hyprKCS also includes a CLI for quick lookups and scripting.
 - **Use a custom config file or directory:**
   ```bash
   hyprkcs --config ~/.config/hypr/custom.conf
-  # Or point to a folder (assumes hyprland.conf is inside)
+  # Or point to a folder (looks for hyprland.lua, then hyprland.conf)
   hyprkcs --config ~/dotfiles/hypr/
   ```
 - **Launch the Wallpaper HUD:**
@@ -287,6 +289,19 @@ hyprKCS also includes a CLI for quick lookups and scripting.
   hyprkcs --doctor
   ```
 
+## Lua Config
+
+hyprKCS uses `hyprland.lua` when it exists. This needs the `lua` program (5.4 or newer recommended).
+
+- **Reading**: the config is evaluated with a stand-in for `hl` that records the binds. File writes and started programs are blocked during this.
+- **Editing**: your own files stay as they are. Changes go to `hyprkcs.lua` next to `hyprland.lua`, and one `require("hyprkcs")` line is added at the end of `hyprland.lua` the first time you save. Each change is checked before it is written.
+- **Dispatchers**: `exec` and `execr` take a plain command. All others use their Lua name without `hl.dsp.` and Lua arguments, e.g. `window.move` with `{ workspace = 2 }`.
+
+Limitations:
+- Binds that run a Lua function can be deleted or replaced, but their key and code can only be changed in your config.
+- Binds created later (events, timers, `hyprctl eval`) or depending on open windows or monitors are not shown.
+- The Variables, Input and Gestures settings are only available for `hyprland.conf`.
+
 ## Troubleshooting
 
 ### System Compatibility Check
@@ -297,9 +312,9 @@ hyprkcs --doctor
 This tool verifies your Hyprland instance, config permissions, dependencies, and input device detection.
 
 ### Configuration Access Issues
-*   **Config Not Found**: hyprKCS looks for `~/.config/hypr/hyprland.conf` by default.
+*   **Config Not Found**: hyprKCS looks for `~/.config/hypr/hyprland.lua` by default, then for `hyprland.conf`.
 *   **Alternative Path**: You can set a permanent custom configuration path in **Settings > General**. This is useful if you store your dotfiles in a non-standard location or want to manage a separate test configuration.
-*   **Directory Support**: Both the CLI flag (`--config`) and the UI setting support pointing directly to a folder. If a folder is provided, hyprKCS will automatically look for `hyprland.conf` inside it.
+*   **Directory Support**: Both the CLI flag (`--config`) and the UI setting support pointing directly to a folder. If a folder is provided, hyprKCS will automatically look for `hyprland.lua`, then `hyprland.conf`, inside it.
 *   **Smart Source Resolution**: When loading from a custom directory, hyprKCS intelligently re-maps absolute source paths (e.g., `source = ~/.config/hypr/my-binds.conf`) to look inside your custom folder first. It also automatically defines a `$hypr` variable pointing to your config root to ensure common portable configurations work out of the box.
 *   **Permission Denied**: Ensure your config files are writable. If you use a symbolic link (e.g., from a dotfiles repo), ensure the target file is also writable.
 *   **Omarchy Users**: hyprKCS will attempt to modify any file it parses if you edit a keybind. If your configuration sources files from system-protected locations like `~/.local/share/omarchy/`, editing those keybinds will attempt to write directly to those files. It is recommended to **Override** system keybinds by adding them to your local `~/.config/hypr/hyprland.conf` instead of editing the source files in `.local`.

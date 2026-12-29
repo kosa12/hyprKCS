@@ -299,6 +299,8 @@ pub fn create_bulk_replace_wizard(
         let mut error_count = 0;
 
         let mut updates_by_file: HashMap<PathBuf, Vec<BatchUpdate>> = HashMap::new();
+        let is_lua = parser::lua::is_lua_config();
+        let mut lua_updates = Vec::new();
 
         for (obj, new_val) in changes.iter() {
             let file_path = PathBuf::from(obj.property::<String>("file-path"));
@@ -320,6 +322,21 @@ pub fn create_bulk_replace_wizard(
                 ReplaceTarget::Arguments => args = new_val.clone(),
             }
 
+            if is_lua {
+                let bind = obj.to_keybind();
+                let edit = parser::lua::LuaEdit {
+                    mods,
+                    key,
+                    dispatcher: disp,
+                    args,
+                    submap: bind.submap.as_deref().map(str::to_string),
+                    description: bind.description.as_deref().map(str::to_string),
+                    flags: None,
+                };
+                lua_updates.push((bind, edit));
+                continue;
+            }
+
             updates_by_file
                 .entry(file_path)
                 .or_default()
@@ -331,6 +348,20 @@ pub fn create_bulk_replace_wizard(
                     new_args: args,
                     description: None, // Pass None to preserve comments
                 });
+        }
+
+        if !lua_updates.is_empty() {
+            let count = lua_updates.len();
+            match parser::lua::replace_binds(lua_updates) {
+                Ok((updated, failed)) => {
+                    success_count += updated;
+                    error_count += failed;
+                }
+                Err(e) => {
+                    eprintln!("Bulk update failed: {}", e);
+                    error_count += count;
+                }
+            }
         }
 
         for (path, updates) in updates_by_file {

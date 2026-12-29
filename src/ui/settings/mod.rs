@@ -146,8 +146,13 @@ pub fn create_settings_view(
     // ================== PLACEHOLDER PAGES (lazy loaded) ==================
     // Create lightweight placeholder boxes that will be replaced on first visit
 
-    let placeholder_vars = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    settings_stack.add_titled(&placeholder_vars, Some("variables"), "Variables");
+    // These pages read and write hyprland.conf syntax only.
+    let conf_pages = !crate::parser::lua::is_lua_config();
+
+    if conf_pages {
+        let placeholder_vars = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        settings_stack.add_titled(&placeholder_vars, Some("variables"), "Variables");
+    }
 
     let placeholder_window = gtk::Box::new(gtk::Orientation::Vertical, 0);
     settings_stack.add_titled(&placeholder_window, Some("window"), "Window");
@@ -158,11 +163,13 @@ pub fn create_settings_view(
     let placeholder_hud = gtk::Box::new(gtk::Orientation::Vertical, 0);
     settings_stack.add_titled(&placeholder_hud, Some("hud"), "Wallpaper HUD");
 
-    let placeholder_input = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    settings_stack.add_titled(&placeholder_input, Some("input"), "Input");
+    if conf_pages {
+        let placeholder_input = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        settings_stack.add_titled(&placeholder_input, Some("input"), "Input");
 
-    let placeholder_gestures = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    settings_stack.add_titled(&placeholder_gestures, Some("gestures"), "Gestures");
+        let placeholder_gestures = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        settings_stack.add_titled(&placeholder_gestures, Some("gestures"), "Gestures");
+    }
 
     let placeholder_submaps = gtk::Box::new(gtk::Orientation::Vertical, 0);
     settings_stack.add_titled(&placeholder_submaps, Some("submaps"), "Submaps");

@@ -89,6 +89,21 @@ impl KeybindObject {
         f(&data)
     }
 
+    pub fn to_keybind(&self) -> Keybind {
+        self.with_data(|d| Keybind {
+            mods: d.mods.clone(),
+            clean_mods: d.clean_mods.clone(),
+            flags: d.flags.clone(),
+            key: d.key.clone(),
+            dispatcher: d.dispatcher.clone(),
+            args: d.args.clone().unwrap_or_else(|| "".into()),
+            description: d.description.clone(),
+            submap: d.submap.clone(),
+            line_number: d.line_number as usize,
+            file_path: d.file_path.as_ref().into(),
+        })
+    }
+
     pub fn matches_query(
         &self,
         query: &SearchQuery,
@@ -105,6 +120,12 @@ impl KeybindObject {
             1 => {
                 dispatcher_lower.contains("workspace")
                     || dispatcher_lower.contains("movetoworkspace")
+                    // Lua: hl.dsp.focus({ workspace = 1 })
+                    || (matches!(dispatcher_lower.as_ref(), "focus" | "window.move")
+                        && data
+                            .args_lower
+                            .as_ref()
+                            .is_some_and(|a| a.contains("workspace")))
             }
             2 => {
                 dispatcher_lower.contains("window")

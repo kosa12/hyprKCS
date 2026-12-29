@@ -283,8 +283,13 @@ pub fn create_edit_view(
         .build();
 
     let delete_btn = create_destructive_button("Delete", None);
+    // Lua changes always go to our own file, wherever the bind was declared.
+    let clone_target = match parser::get_config_path() {
+        Ok(path) if parser::lua::is_lua_path(&path) => path,
+        _ => PathBuf::from(&file_path_display),
+    };
     let clone_ctx = CloneContext {
-        file_path: PathBuf::from(&file_path_display),
+        file_path: clone_target,
         model: model.clone(),
         toast_overlay: toast_overlay.clone(),
         stack: stack.clone(),
@@ -423,6 +428,7 @@ pub fn create_edit_view(
     let selection_model_c = selection_model.clone();
     let column_view_c = column_view.clone();
     let original_submap = current_submap.clone();
+    let original_bind = obj.to_keybind();
 
     let do_save = {
         let file_path = file_path.clone();
@@ -508,9 +514,28 @@ pub fn create_edit_view(
                 (d, a)
             };
 
+            if let Err(e) = perform_backup(false) {
+                eprintln!("Auto-backup failed: {}", e);
+            }
+
             // Check if submap changed
             let submap_changed = new_submap != original_submap;
-            let result = if submap_changed {
+            let result = if parser::lua::is_lua_config() {
+                // The dropdown cannot show every flag combination, so an untouched one keeps them.
+                let shown = get_flag_from_index(get_index_from_flag(&original_bind.flags));
+                parser::lua::replace_bind(
+                    &original_bind,
+                    parser::lua::LuaEdit {
+                        mods: new_mods,
+                        key: new_key,
+                        dispatcher: new_dispatcher,
+                        args: new_args,
+                        submap: new_submap.clone(),
+                        description: (!desc.is_empty()).then_some(desc),
+                        flags: (new_flag != shown).then(|| new_flag.to_string()),
+                    },
+                )
+            } else if submap_changed {
                 // Delete then Add
                 match parser::delete_keybind(file_path.clone(), line_number) {
                     Ok(_) => parser::add_keybind(
@@ -543,10 +568,6 @@ pub fn create_edit_view(
             match result {
                 Ok(_) => {
                     reload_keybinds(&model_clone);
-
-                    if let Err(e) = perform_backup(false) {
-                        eprintln!("Auto-backup failed: {}", e);
-                    }
 
                     if !submap_changed {
                         // Restore Selection (Only if not moved)
@@ -753,18 +774,17 @@ pub fn create_edit_view(
 
     let model_clone = model.clone();
     let toast_overlay_clone = toast_overlay.clone();
-    let file_path_str = obj.property::<String>("file-path");
-    let file_path = PathBuf::from(&file_path_str);
+    let bind = obj.to_keybind();
     let stack_weak = stack.downgrade();
 
     delete_btn.connect_clicked(move |_| {
-        match parser::delete_keybind(file_path.clone(), line_number) {
+        if let Err(e) = perform_backup(false) {
+            eprintln!("Auto-backup failed: {}", e);
+        }
+
+        match parser::remove_bind(&bind) {
             Ok(_) => {
                 reload_keybinds(&model_clone);
-
-                if let Err(e) = perform_backup(false) {
-                    eprintln!("Auto-backup failed: {}", e);
-                }
 
                 let toast = adw::Toast::builder()
                     .title("Keybind deleted")

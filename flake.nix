@@ -19,7 +19,7 @@
         {
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "hyprkcs";
-            version = "1.25.6";
+            version = "1.26.0";
 
             src = let
               fs = pkgs.lib.fileset;
@@ -50,6 +50,11 @@
               pkgs.libxkbcommon
             ];
 
+            # Evaluates hyprland.lua
+            preFixup = ''
+              gappsWrapperArgs+=(--prefix PATH : ${pkgs.lua5_4}/bin)
+            '';
+
             meta = with pkgs.lib; {
               description = "A fast, minimal Hyprland keybind cheat sheet written in Rust/GTK4";
               homepage = "https://github.com/kosa12/hyprKCS";
@@ -75,6 +80,7 @@
               libadwaita
               gtk4-layer-shell
               libxkbcommon
+              lua5_4
             ];
           };
         });
