@@ -3,33 +3,22 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 pub fn create_config_watcher(sender: Sender<()>) -> Option<RecommendedWatcher> {
-    let files = match crate::parser::get_loaded_files() {
+    let paths = match crate::parser::watch_paths() {
         Ok(f) if !f.is_empty() => f,
         _ => crate::parser::get_config_path()
             .map(|p| vec![p])
             .unwrap_or_default(),
     };
 
-    let mut dirs_to_watch: Vec<PathBuf> = files
+    let (glob_dirs, files): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .map(|path| path.canonicalize().unwrap_or(path))
+        .partition(|path| path.is_dir());
+    let mut dirs_to_watch: Vec<_> = files
         .iter()
-        .filter_map(|p| {
-            let parent = p.parent();
-            match parent {
-                Some(path) if path.as_os_str().is_empty() => std::env::current_dir().ok(),
-                Some(path) => {
-                    if path.is_absolute() {
-                        Some(path.to_path_buf())
-                    } else {
-                        // Try to make absolute via CWD
-                        std::env::current_dir().map(|cwd| cwd.join(path)).ok()
-                    }
-                }
-                None => None,
-            }
-        })
-        .map(|p| p.canonicalize().unwrap_or(p)) // Best effort canonicalization
+        .filter_map(|path| path.parent().map(PathBuf::from))
+        .chain(glob_dirs.iter().cloned())
         .collect();
-
     dirs_to_watch.sort();
     dirs_to_watch.dedup();
 
@@ -40,16 +29,17 @@ pub fn create_config_watcher(sender: Sender<()>) -> Option<RecommendedWatcher> {
         }
     }
 
-    let files_to_check = files;
-    let sender = sender.clone();
-
     let mut watcher = match RecommendedWatcher::new(
         move |res: Result<notify::Event, _>| match res {
             Ok(event) => {
-                let relevant = event
-                    .paths
-                    .iter()
-                    .any(|p| files_to_check.iter().any(|f| f == p));
+                if event.kind.is_access() {
+                    return;
+                }
+                let relevant = event.paths.iter().any(|p| {
+                    files.contains(p)
+                        || p.parent()
+                            .is_some_and(|parent| glob_dirs.iter().any(|dir| dir == parent))
+                });
 
                 if relevant {
                     let _ = sender.send(());

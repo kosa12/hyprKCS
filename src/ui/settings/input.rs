@@ -166,9 +166,13 @@ pub fn create_input_page(
     let c = input_config.clone();
     let g = gestures_config.clone();
     let toast_cb_input = on_show_toast.clone();
-    save_row.connect_activated(move |_| match save_input_config(&c.borrow(), &g.borrow()) {
-        Ok(_) => toast_cb_input("Input configuration saved successfully".to_string()),
-        Err(e) => toast_cb_input(format!("Error saving config: {}", e)),
+    save_row.connect_activated(move |_| {
+        match crate::ui::utils::perform_backup(false)
+            .and_then(|_| save_input_config(&c.borrow(), &g.borrow()))
+        {
+            Ok(_) => toast_cb_input("Input configuration saved successfully".to_string()),
+            Err(e) => toast_cb_input(format!("Error saving config: {}", e)),
+        }
     });
     group_save.add(&save_row);
     page_input.add(&group_save);

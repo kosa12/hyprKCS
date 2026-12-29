@@ -101,6 +101,15 @@ pub fn perform_backup(force: bool) -> Result<String> {
     Ok(format!("Backed up {} files to {}", count, name))
 }
 
+pub fn backup_before_edit(overlay: &libadwaita::ToastOverlay) -> bool {
+    if let Err(e) = perform_backup(false) {
+        let message = gtk4::glib::markup_escape_text(&format!("Auto-backup failed: {e}"));
+        overlay.add_toast(libadwaita::Toast::new(&message));
+        return false;
+    }
+    true
+}
+
 /// Copies the config into a new backup folder. Fails if any file could not be copied.
 fn create_backup(config: &StyleConfig) -> Result<(usize, String)> {
     let (config_root, config_path) = get_config_root()?;

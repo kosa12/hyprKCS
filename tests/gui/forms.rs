@@ -542,8 +542,83 @@ gui_test!(
         ui.env.write("hypr/hyprland.conf", "# replaced <&>\n");
         ui.type_into("Key / Button:", "W");
         ui.click("Save Changes");
-        ui.wait_for_text("Error: Line number out of bounds");
+        ui.wait_for_text("Error: The config changed on disk, reload and try again");
         assert_eq!(ui.page(), "edit");
         assert_eq!(conf(ui), "# replaced <&>\n");
+    }
+);
+
+gui_test!(
+    stale_delete_keeps_the_replacement_line,
+    [("hypr/hyprland.conf", CONF)],
+    |ui| {
+        ui.open("SUPER Q exec kitty");
+        let changed = format!("$term = foot\n{CONF}");
+        ui.env.write("hypr/hyprland.conf", &changed);
+        ui.click("Delete");
+        ui.wait_for_text("Error: The config changed on disk, reload and try again");
+        assert_eq!(conf(ui), changed);
+    }
+);
+
+gui_test!(
+    failed_backup_blocks_deletion,
+    [("hypr/hyprland.conf", CONF), ("hypr/backups", "occupied")],
+    |ui| {
+        ui.open("SUPER Q exec kitty");
+        ui.click("Delete");
+        wait_for("the backup error", || {
+            texts(&ui.window)
+                .iter()
+                .any(|t| t.starts_with("Auto-backup failed:"))
+        });
+        assert_eq!(conf(ui), CONF);
+        assert_eq!(ui.page(), "edit");
+    }
+);
+
+gui_test!(
+    combined_flags_survive_edit_and_clone,
+    [(
+        "hypr/hyprland.conf",
+        "bindld = SUPER, A, Launch, exec, kitty\n"
+    )],
+    |ui| {
+        ui.open("SUPER A exec kitty");
+        ui.type_into("Key / Button:", "B");
+        ui.click("Save as a new keybind");
+        ui.wait_for_page("home");
+        ui.open("SUPER A exec kitty");
+        ui.type_into("Key / Button:", "C");
+        ui.click("Save Changes");
+        ui.wait_for_page("home");
+        assert_eq!(
+            conf(ui),
+            "bindld = SUPER, C, Launch, exec, kitty\nbindld = SUPER, B, Launch, exec, kitty\n"
+        );
+    }
+);
+
+gui_test!(
+    moves_in_one_replacement_before_compact_reset,
+    [(
+        "hypr/hyprland.conf",
+        "bind = SUPER, Q, exec, kitty\nsubmap=resize # mode\nsubmap=reset\n"
+    )],
+    |ui| {
+        use std::io::Read;
+        ui.open("SUPER Q exec kitty");
+        let mut previous = std::fs::File::open(ui.env.config("hypr/hyprland.conf")).unwrap();
+        let before = conf(ui);
+        choose_submap(ui, "resize");
+        ui.click("Save Changes");
+        ui.wait_for_page("home");
+        assert_eq!(
+            conf(ui),
+            "submap=resize # mode\nbind = SUPER, Q, exec, kitty\nsubmap=reset\n"
+        );
+        let mut old = String::new();
+        previous.read_to_string(&mut old).unwrap();
+        assert_eq!(old, before);
     }
 );
