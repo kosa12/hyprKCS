@@ -12,6 +12,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 const CHILD_ENV: &str = "HYPRKCS_GUI_TEST_DIR";
@@ -82,12 +83,11 @@ pub fn run(name: &str, files: &[(&str, &str)], test: impl FnOnce(Env)) {
     }
 
     let test_name = name.split_once("::").unwrap().1;
+    // Kept short: the display's socket is in here, and socket paths are limited to 108 bytes.
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let env = Env {
-        root: std::env::temp_dir().join(format!(
-            "hyprkcs-gui-{}-{}",
-            std::process::id(),
-            test_name.replace("::", "-")
-        )),
+        root: std::env::temp_dir().join(format!("hyprkcs-gui-{}-{id}", std::process::id())),
     };
     let _ = fs::remove_dir_all(&env.root);
     let (bin, runtime) = (env.root.join("bin"), env.root.join("run"));
