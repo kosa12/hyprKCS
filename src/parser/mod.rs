@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 pub mod input;
 pub mod lua;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Keybind {
     pub mods: Arc<str>,
     pub clean_mods: Arc<str>,
@@ -269,7 +269,7 @@ fn keep_variables_of_line(
     let Some((flags, content)) = bind.and_then(|b| b.split_once('=')) else {
         return fields.map(str::to_string);
     };
-    let is_bindd = flags.trim() == "d";
+    let is_bindd = flags.contains('d');
     let content = content.split('#').next().unwrap_or("");
     let mut raw = split_bind_fields(content, is_bindd);
     if is_bindd && raw.len() > 2 {
@@ -738,16 +738,8 @@ pub fn parse_config() -> Result<Vec<Keybind>> {
             let line_trimmed = line.trim();
 
             if !line_trimmed.is_empty() && !line_trimmed.starts_with('#') {
-                if let Some(rest) = line_trimmed.strip_prefix("submap") {
-                    let rest_trimmed = rest.trim_start();
-                    if let Some(val) = rest_trimmed.strip_prefix('=') {
-                        let name = val.split('#').next().unwrap_or("").trim();
-                        if name == "reset" {
-                            *current_submap = None;
-                        } else {
-                            *current_submap = Some(Arc::from(name));
-                        }
-                    }
+                if let Some(name) = submap_name(line_trimmed) {
+                    *current_submap = (name != "reset").then(|| Arc::from(name));
                 } else if let Some(rest) = line_trimmed.strip_prefix("bind") {
                     let rest = rest.trim_start();
                     let flags: &str;
@@ -791,7 +783,7 @@ pub fn parse_config() -> Result<Vec<Keybind>> {
                         resolve_variables(raw_content, ctx.variables, ctx.sorted_keys);
                     let content_clean = resolved_content.split('#').next().unwrap_or("").trim();
 
-                    let is_bindd = flags == "d";
+                    let is_bindd = flags.contains('d');
                     let parts = split_bind_fields(content_clean, is_bindd);
 
                     if parts.len() >= 3 {
@@ -965,6 +957,18 @@ pub fn get_defined_variables() -> Result<Vec<Variable>> {
     }
     let data = load_config_data()?;
     Ok(data.defined_variables)
+}
+
+pub(crate) fn watch_paths() -> Result<Vec<PathBuf>> {
+    // In addition to loaded files, mtimes tracks the directories of wildcard sources.
+    let main = get_config_path()?;
+    if lua::is_lua_path(&main) {
+        return Ok(load_lua_config(main)?.mtimes.keys().cloned().collect());
+    }
+    if let Some(cache) = get_valid_cache()? {
+        return Ok(cache.mtimes.keys().cloned().collect());
+    }
+    Ok(load_config_data()?.mtimes.into_keys().collect())
 }
 
 pub fn get_loaded_files() -> Result<Vec<PathBuf>> {
@@ -1238,26 +1242,34 @@ pub fn refactor_hardcoded_references(value: &str, variable_name: &str) -> Result
 }
 
 pub fn write_lines<P: AsRef<Path>>(path: P, lines: &[String]) -> Result<()> {
+    let content = conf_contents(path.as_ref(), lines)?;
+    std::fs::write(path, content).context("Failed to write to file")?;
+    invalidate_parser_cache();
+    Ok(())
+}
+
+fn conf_contents(path: &Path, lines: &[String]) -> Result<String> {
     // Everything that ends up here writes hyprland.conf syntax.
-    if lua::is_lua_path(path.as_ref()) {
+    if lua::is_lua_path(path) {
         return Err(anyhow::anyhow!("This cannot be changed in a Lua config"));
     }
     let mut content = lines.join("\n");
     if !content.is_empty() {
         content.push('\n');
     }
-    std::fs::write(path, content).context("Failed to write to file")?;
-    invalidate_parser_cache();
-    Ok(())
+    Ok(content)
+}
+
+fn read_for_add(path: &Path) -> Result<Vec<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(content) => Ok(content.lines().map(str::to_owned).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).context(format!("Could not read {}", path.display())),
+    }
 }
 
 pub fn add_variable(path: PathBuf, name: &str, value: &str) -> Result<()> {
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = if content.is_empty() {
-        vec![]
-    } else {
-        content.lines().map(|s| s.to_string()).collect()
-    };
+    let mut lines = read_for_add(&path)?;
 
     let new_line = format!("${} = {}", name.trim_start_matches('$'), value);
 
@@ -1355,62 +1367,45 @@ pub fn update_line(
         [new_mods, new_key, new_dispatcher, new_args],
         &get_variables().unwrap_or_default(),
     );
-    let indent_len = original_line
-        .chars()
-        .take_while(|c| c.is_whitespace())
-        .count();
-    let indent = &original_line[..indent_len];
-    let trimmed_start = &original_line[indent_len..];
+    lines[line_number] = rewritten_bind(
+        original_line,
+        [&new_mods, &new_key, &new_dispatcher, &new_args],
+        description,
+        new_flags,
+    )?;
+    write_lines(path, &lines)
+}
 
-    if let Some(after_bind) = trimmed_start.strip_prefix("bind") {
-        if let Some(_eq_idx) = after_bind.find('=') {
-            let current_flags = after_bind[.._eq_idx].trim();
-            let flags = new_flags.unwrap_or(current_flags);
-            let is_bindd = flags == "d";
-
-            let mut new_line = if is_bindd {
-                let desc_str = description.as_deref().unwrap_or("");
-                if new_args.trim().is_empty() {
-                    format!(
-                        "{}bind{} = {}, {}, {}, {}",
-                        indent, flags, new_mods, new_key, desc_str, new_dispatcher
-                    )
-                } else {
-                    format!(
-                        "{}bind{} = {}, {}, {}, {}, {}",
-                        indent, flags, new_mods, new_key, desc_str, new_dispatcher, new_args
-                    )
-                }
-            } else if new_args.trim().is_empty() {
-                format!(
-                    "{}bind{} = {}, {}, {}",
-                    indent, flags, new_mods, new_key, new_dispatcher
-                )
-            } else {
-                format!(
-                    "{}bind{} = {}, {}, {}, {}",
-                    indent, flags, new_mods, new_key, new_dispatcher, new_args
-                )
-            };
-
-            if !is_bindd {
-                if let Some(desc) = description {
-                    if !desc.trim().is_empty() {
-                        new_line = format!("{} # {}", new_line, desc.trim());
-                    }
-                } else if let Some(idx) = original_line.find('#') {
-                    new_line = format!("{} {}", new_line, &original_line[idx..]);
-                }
-            }
-
-            lines[line_number] = new_line;
-            write_lines(&path, &lines)
+fn rewritten_bind(
+    original_line: &str,
+    [mods, key, dispatcher, args]: [&str; 4],
+    description: Option<String>,
+    new_flags: Option<&str>,
+) -> Result<String> {
+    let trimmed = original_line.trim_start();
+    let (current_flags, content) = trimmed
+        .strip_prefix("bind")
+        .context("Not a bind line")?
+        .split_once('=')
+        .context("Could not parse original line structure")?;
+    let flags = new_flags.unwrap_or(current_flags.trim());
+    let description = description.or_else(|| {
+        if current_flags.contains('d') && flags.contains('d') {
+            split_bind_fields(content, true).get(2).cloned()
         } else {
-            Err(anyhow::anyhow!("Could not parse original line structure"))
+            None
         }
-    } else {
-        Err(anyhow::anyhow!("Not a bind line"))
+    });
+    let keep_comment = description.is_none() && !flags.contains('d');
+    let mut line = format_bind(mods, key, dispatcher, args, description, flags);
+    if keep_comment {
+        if let Some(idx) = original_line.find('#') {
+            line.push(' ');
+            line.push_str(&original_line[idx..]);
+        }
     }
+    line.insert_str(0, &original_line[..original_line.len() - trimmed.len()]);
+    Ok(line)
 }
 
 pub fn create_submap_block(
@@ -1422,12 +1417,7 @@ pub fn create_submap_block(
     if lua::is_lua_path(&path) {
         return lua::create_submap(name, reset_key, exit_target);
     }
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = if content.is_empty() {
-        vec![]
-    } else {
-        content.lines().map(|s| s.to_string()).collect()
-    };
+    let mut lines = read_for_add(&path)?;
 
     let needs_reset = lines
         .iter()
@@ -1475,90 +1465,79 @@ pub fn add_keybind(
             flags: Some(flags.to_string()),
         });
     }
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = if content.is_empty() {
-        vec![]
-    } else {
-        content.lines().map(|s| s.to_string()).collect()
-    };
+    let mut lines = read_for_add(&path)?;
 
-    let is_bindd = flags == "d";
-    let bind_cmd = if flags.is_empty() {
-        "bind".to_string()
-    } else {
-        format!("bind{}", flags)
-    };
+    let line = format_bind(mods, key, dispatcher, args, description, flags);
+    let index = insert_bind(&mut lines, line, submap.as_deref());
+    write_lines(path, &lines)?;
+    Ok(index)
+}
 
-    let mut new_line = if is_bindd {
-        let desc_str = description.as_deref().unwrap_or("");
-        if args.trim().is_empty() {
-            format!(
-                "{} = {}, {}, {}, {}",
-                bind_cmd, mods, key, desc_str, dispatcher
-            )
-        } else {
-            format!(
-                "{} = {}, {}, {}, {}, {}",
-                bind_cmd, mods, key, desc_str, dispatcher, args
-            )
-        }
-    } else if args.trim().is_empty() {
-        format!("{} = {}, {}, {}", bind_cmd, mods, key, dispatcher)
-    } else {
-        format!("{} = {}, {}, {}, {}", bind_cmd, mods, key, dispatcher, args)
-    };
-
-    if !is_bindd {
-        if let Some(desc) = description {
-            if !desc.trim().is_empty() {
-                new_line = format!("{} # {}", new_line, desc.trim());
-            }
-        }
+fn format_bind(
+    mods: &str,
+    key: &str,
+    dispatcher: &str,
+    args: &str,
+    description: Option<String>,
+    flags: &str,
+) -> String {
+    let mut line = format!("bind{flags} = {mods}, {key}, ");
+    let desc = description.as_deref().unwrap_or_default();
+    if flags.contains('d') {
+        line.push_str(desc);
+        line.push_str(", ");
     }
+    line.push_str(dispatcher);
+    if !args.trim().is_empty() {
+        line.push_str(", ");
+        line.push_str(args);
+    }
+    if !flags.contains('d') && !desc.trim().is_empty() {
+        line.push_str(" # ");
+        line.push_str(desc.trim());
+    }
+    line
+}
 
-    if let Some(submap_name) = submap.filter(|s| !s.is_empty()) {
-        let submap_decl = format!("submap = {}", submap_name);
-        let mut found_submap = false;
-        let mut insert_index = None;
+fn submap_name(line: &str) -> Option<&str> {
+    let (key, value) = line.split_once('=')?;
+    (key.trim() == "submap").then(|| value.split('#').next().unwrap_or("").trim())
+}
 
-        for (i, line) in lines.iter().enumerate() {
-            let trimmed = line.trim();
-            if trimmed == submap_decl {
-                found_submap = true;
-                for (j, line_j) in lines.iter().enumerate().skip(i + 1) {
-                    let next_trimmed = line_j.trim();
-                    if next_trimmed.starts_with("submap =") {
-                        insert_index = Some(j);
-                        break;
-                    }
-                }
-                if insert_index.is_none() {
-                    insert_index = Some(lines.len());
-                }
-                break;
-            }
+fn insert_bind(lines: &mut Vec<String>, line: String, submap: Option<&str>) -> usize {
+    if let Some(name) = submap.filter(|s| !s.is_empty()) {
+        if let Some(start) = lines.iter().position(|l| submap_name(l) == Some(name)) {
+            let end = (start + 1..lines.len())
+                .find(|&i| submap_name(&lines[i]).is_some())
+                .unwrap_or(lines.len());
+            lines.insert(end, line);
+            return end;
         }
+        lines.extend([
+            String::new(),
+            format!("submap = {name}"),
+            line,
+            "submap = reset".into(),
+        ]);
+        return lines.len() - 2;
+    }
+    if lines
+        .iter()
+        .rev()
+        .find_map(|l| submap_name(l))
+        .is_some_and(|name| name != "reset")
+    {
+        lines.push("submap = reset".into());
+    }
+    lines.push(line);
+    lines.len() - 1
+}
 
-        if let Some(idx) = insert_index {
-            lines.insert(idx, new_line);
-            write_lines(&path, &lines)?;
-            Ok(idx)
-        } else if found_submap {
-            lines.push(new_line);
-            write_lines(&path, &lines)?;
-            Ok(lines.len() - 1)
-        } else {
-            lines.push(String::new());
-            lines.push(submap_decl);
-            lines.push(new_line);
-            lines.push("submap = reset".to_string());
-            write_lines(&path, &lines)?;
-            Ok(lines.len() - 2)
-        }
+pub fn replace_bind(old: &Keybind, edit: lua::LuaEdit) -> Result<()> {
+    if lua::is_lua_config() {
+        lua::replace_bind(old, edit)
     } else {
-        lines.push(new_line);
-        write_lines(&path, &lines)?;
-        Ok(lines.len() - 1)
+        change_conf_bind(old, Some(edit))
     }
 }
 
@@ -1567,8 +1546,60 @@ pub fn remove_bind(bind: &Keybind) -> Result<()> {
     if lua::is_lua_config() {
         lua::remove_bind(bind)
     } else {
-        delete_keybind(bind.file_path.clone(), bind.line_number)
+        change_conf_bind(bind, None)
     }
+}
+
+fn change_conf_bind(old: &Keybind, edit: Option<lua::LuaEdit>) -> Result<()> {
+    use gtk4::gio::{self, prelude::*};
+    let file = gio::File::for_path(old.file_path.canonicalize()?);
+    let (bytes, etag) = file.load_contents(gio::Cancellable::NONE)?;
+    if !parse_config()?.contains(old) {
+        anyhow::bail!("The config changed on disk, reload and try again");
+    }
+    let mut lines: Vec<_> = std::str::from_utf8(&bytes)?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let original = lines
+        .get(old.line_number)
+        .context("Line number out of bounds")?;
+    if let Some(edit) = edit {
+        let [mods, key, dispatcher, args] = keep_variables_of_line(
+            original,
+            [&edit.mods, &edit.key, &edit.dispatcher, &edit.args],
+            &get_variables()?,
+        );
+        let mut line = format_bind(
+            &mods,
+            &key,
+            &dispatcher,
+            &args,
+            edit.description,
+            edit.flags.as_deref().unwrap_or(&old.flags),
+        );
+        if edit.submap.as_deref() == old.submap.as_deref() {
+            line.insert_str(0, &original[..original.len() - original.trim_start().len()]);
+            lines[old.line_number] = line;
+        } else {
+            lines.remove(old.line_number);
+            insert_bind(&mut lines, line, edit.submap.as_deref());
+        }
+    } else {
+        lines.remove(old.line_number);
+    }
+
+    // Commit both halves of a move together and reject changes since load_contents.
+    let content = conf_contents(&old.file_path, &lines)?;
+    file.replace_contents(
+        content.as_bytes(),
+        etag.as_deref(),
+        false,
+        gio::FileCreateFlags::NONE,
+        gio::Cancellable::NONE,
+    )?;
+    invalidate_parser_cache();
+    Ok(())
 }
 
 pub fn delete_keybind(path: PathBuf, line_number: usize) -> Result<()> {
@@ -1596,89 +1627,26 @@ pub fn update_multiple_lines(path: PathBuf, updates: Vec<BatchUpdate>) -> Result
 
     let variables = get_variables().unwrap_or_default();
 
-    for mut update in updates {
-        if update.line_number >= lines.len() {
-            continue;
-        }
-        let original_line = &lines[update.line_number];
-        let fields = [
-            update.new_mods.as_str(),
-            update.new_key.as_str(),
-            update.new_dispatcher.as_str(),
-            update.new_args.as_str(),
-        ];
-        [
-            update.new_mods,
-            update.new_key,
-            update.new_dispatcher,
-            update.new_args,
-        ] = keep_variables_of_line(original_line, fields, &variables);
-        let indent_len = original_line
-            .chars()
-            .take_while(|c| c.is_whitespace())
-            .count();
-        let indent = &original_line[..indent_len];
-        let trimmed_start = &original_line[indent_len..];
-
-        if let Some(after_bind) = trimmed_start.strip_prefix("bind") {
-            if let Some(eq_idx) = after_bind.find('=') {
-                let flags = after_bind[..eq_idx].trim();
-                let is_bindd = flags == "d";
-                let mut new_line = if is_bindd {
-                    let old = split_bind_fields(&after_bind[eq_idx + 1..], true);
-                    let old_desc = old.get(2).map_or("", String::as_str);
-                    let desc_str = update.description.as_deref().unwrap_or(old_desc);
-                    if update.new_args.trim().is_empty() {
-                        format!(
-                            "{}bind{} = {}, {}, {}, {}",
-                            indent,
-                            flags,
-                            update.new_mods,
-                            update.new_key,
-                            desc_str,
-                            update.new_dispatcher
-                        )
-                    } else {
-                        format!(
-                            "{}bind{} = {}, {}, {}, {}, {}",
-                            indent,
-                            flags,
-                            update.new_mods,
-                            update.new_key,
-                            desc_str,
-                            update.new_dispatcher,
-                            update.new_args
-                        )
-                    }
-                } else if update.new_args.trim().is_empty() {
-                    format!(
-                        "{}bind{} = {}, {}, {}",
-                        indent, flags, update.new_mods, update.new_key, update.new_dispatcher
-                    )
-                } else {
-                    format!(
-                        "{}bind{} = {}, {}, {}, {}",
-                        indent,
-                        flags,
-                        update.new_mods,
-                        update.new_key,
-                        update.new_dispatcher,
-                        update.new_args
-                    )
-                };
-
-                if !is_bindd {
-                    if let Some(desc) = update.description {
-                        if !desc.trim().is_empty() {
-                            new_line = format!("{} # {}", new_line, desc.trim());
-                        }
-                    } else if let Some(idx) = original_line.find('#') {
-                        new_line = format!("{} {}", new_line, &original_line[idx..]);
-                    }
-                }
-                lines[update.line_number] = new_line;
-            }
-        }
+    for update in updates {
+        let original = lines
+            .get(update.line_number)
+            .context("Line number out of bounds")?;
+        let [mods, key, dispatcher, args] = keep_variables_of_line(
+            original,
+            [
+                &update.new_mods,
+                &update.new_key,
+                &update.new_dispatcher,
+                &update.new_args,
+            ],
+            &variables,
+        );
+        lines[update.line_number] = rewritten_bind(
+            original,
+            [&mods, &key, &dispatcher, &args],
+            update.description,
+            None,
+        )?;
     }
     write_lines(&path, &lines)
 }

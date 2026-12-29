@@ -304,6 +304,16 @@ pub fn get_flag_from_index(index: u32) -> &'static str {
     }
 }
 
+pub fn selected_flags<'a>(dropdown: &gtk::DropDown, original: &'a str) -> &'a str {
+    let index = dropdown.selected();
+    let flags = get_flag_from_index(index);
+    if index != 0 && flags.is_empty() {
+        original
+    } else {
+        flags
+    }
+}
+
 pub fn get_index_from_flag(flag: &str) -> u32 {
     match flag {
         "" => 0,

@@ -1,7 +1,7 @@
 use crate::parser;
-use crate::ui::utils::components::{get_flag_from_index, get_mouse_code_from_index};
+use crate::ui::utils::components::{get_mouse_code_from_index, selected_flags};
 use crate::ui::utils::macro_builder::compile_macro;
-use crate::ui::utils::{create_pill_button, perform_backup, reload_keybinds};
+use crate::ui::utils::{backup_before_edit, create_pill_button, reload_keybinds};
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
 use libadwaita as adw;
@@ -24,6 +24,7 @@ pub struct CloneContext {
 
     pub macro_switch: gtk::Switch,
     pub macro_list: gtk::Box,
+    pub original_flags: String,
     pub flags_dropdown: gtk::DropDown,
     pub mouse_switch: gtk::Switch,
     pub mouse_dropdown: gtk::DropDown,
@@ -74,7 +75,7 @@ pub fn create_clone_button(ctx: CloneContext) -> gtk::Button {
         };
 
         let desc = entry_desc.text().to_string();
-        let new_flag = get_flag_from_index(flags_dropdown.selected());
+        let new_flag = selected_flags(&flags_dropdown, &ctx.original_flags);
 
         #[allow(deprecated)]
         let submap_id = entry_submap.active_id();
@@ -133,8 +134,8 @@ pub fn create_clone_button(ctx: CloneContext) -> gtk::Button {
             .into()
         };
 
-        if let Err(e) = perform_backup(false) {
-            eprintln!("Auto-backup failed: {}", e);
+        if !backup_before_edit(&toast_overlay) {
+            return;
         }
 
         match parser::add_keybind(

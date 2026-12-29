@@ -174,8 +174,7 @@ pub fn save_input_config(
     gestures_config: &GesturesConfig,
 ) -> Result<()> {
     let path = super::get_config_path()?;
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
+    let lines = super::read_for_add(&path)?;
 
     let input_updates = [
         ("kb_layout", input_config.kb_layout.as_str()),

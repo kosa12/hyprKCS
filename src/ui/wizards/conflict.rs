@@ -1,8 +1,8 @@
 use crate::keybind_object::KeybindObject;
 use crate::parser;
 use crate::ui::utils::{
-    create_destructive_button, create_page_header, create_pill_button, create_suggested_button,
-    normalize, perform_backup,
+    backup_before_edit, create_destructive_button, create_page_header, create_pill_button,
+    create_suggested_button, normalize,
 };
 use crate::ui::views::create_edit_view;
 use gtk::{gio, prelude::*};
@@ -224,8 +224,8 @@ pub fn create_conflict_wizard(
                 None => return,
             };
 
-            if let Err(e) = perform_backup(false) {
-                eprintln!("Auto-backup failed: {}", e);
+            if !backup_before_edit(&toast_overlay) {
+                return;
             }
 
             if let Err(e) = parser::remove_bind(&bind) {

@@ -359,7 +359,8 @@ pub fn create_variables_page(
 
         // Backup before modifying
         if let Err(e) = crate::ui::utils::backup::perform_backup(false) {
-            eprintln!("Failed to backup config: {}", e);
+            toast_s(format!("Auto-backup failed: {e}"));
+            return;
         }
 
         let clean_name = if let Some(stripped) = name.strip_prefix('$') {
@@ -430,7 +431,8 @@ pub fn create_variables_page(
         if let Some(var) = &*current_var_del.borrow() {
             // Backup before modifying
             if let Err(e) = crate::ui::utils::backup::perform_backup(false) {
-                eprintln!("Failed to backup config: {}", e);
+                toast_del(format!("Auto-backup failed: {e}"));
+                return;
             }
 
             let name_clean = var.name.trim_start_matches('$');
@@ -745,7 +747,8 @@ fn refresh_list_ui(
                         if *state {
                             // Backup before modifying
                             if let Err(e) = crate::ui::utils::backup::perform_backup(false) {
-                                eprintln!("Failed to backup config: {}", e);
+                                toast_c(format!("Auto-backup failed: {e}"));
+                                return;
                             }
 
                             match parser::delete_variable(var_del.file_path.clone(), var_del.line_number) {

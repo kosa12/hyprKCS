@@ -1,6 +1,6 @@
 use crate::parser;
 use crate::ui::utils::{
-    create_page_header, create_suggested_button, perform_backup, reload_keybinds,
+    backup_before_edit, create_page_header, create_suggested_button, reload_keybinds,
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
@@ -178,8 +178,8 @@ pub fn create_add_submap_wizard(
         if let Ok(config_path) = parser::get_config_path() {
             let exit_target = default_submap_c.as_deref().unwrap_or("reset");
 
-            if let Err(e) = perform_backup(false) {
-                eprintln!("Auto-backup failed: {}", e);
+            if !backup_before_edit(&toast_overlay_c) {
+                return;
             }
 
             // 1. Create Submap Block

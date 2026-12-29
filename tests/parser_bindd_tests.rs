@@ -159,3 +159,27 @@ fn test_update_from_bindd_to_bind() {
     assert!(new_content.contains("bind = SUPER, T, exec, alacritty # Open Terminal"));
     assert!(!new_content.contains("bindd ="));
 }
+
+#[test]
+fn bulk_edit_keeps_combined_flags_description_and_variables() {
+    let _guard = lock_env();
+    let original = "$term = kitty\n  bindld = SUPER, A, Launch, exec, $term\n";
+    let temp = TempFile::new(original);
+    std::env::set_var("HYPRKCS_CONFIG", &temp.path);
+    update_multiple_lines(
+        temp.path.clone(),
+        vec![BatchUpdate {
+            line_number: 1,
+            new_mods: "SUPER".into(),
+            new_key: "B".into(),
+            new_dispatcher: "exec".into(),
+            new_args: "kitty".into(),
+            description: None,
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&temp.path).unwrap(),
+        original.replace(", A,", ", B,")
+    );
+}

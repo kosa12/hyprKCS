@@ -359,3 +359,15 @@ fn test_variable_resolution_conflict_simulation() {
     assert_eq!(norm_mods, kb_mods);
     assert_eq!(norm_key, kb_key);
 }
+
+#[test]
+fn additions_preserve_files_that_cannot_be_read_as_utf8() {
+    let _guard = lock_env();
+    let temp = TempFile::new("");
+    let bytes = b"bind = , X, exec, kitty\n# \xff\n";
+    std::fs::write(&temp.path, bytes).unwrap();
+    assert!(add_variable(temp.path.clone(), "term", "foot").is_err());
+    assert!(create_submap_block(temp.path.clone(), "resize", None, "reset").is_err());
+    assert!(add_keybind(temp.path.clone(), "", "Q", "exec", "foot", None, None, "").is_err());
+    assert_eq!(std::fs::read(&temp.path).unwrap(), bytes);
+}

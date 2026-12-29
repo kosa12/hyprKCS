@@ -328,3 +328,20 @@ gui_test!(
         assert!(backups[0].join("conf.d/extra.conf").exists());
     }
 );
+
+gui_test!(
+    reloads_new_wildcard_sources,
+    [
+        ("hypr/hyprland.conf", "source = ./conf.d/*.conf\n"),
+        ("hypr/conf.d/a.conf", "bind = SUPER, A, exec, kitty\n")
+    ],
+    |ui| {
+        ui.wait_for_binds(&["SUPER A exec kitty"]);
+        ui.env
+            .write("hypr/conf.d/b.conf", "bind = SUPER, B, killactive\n");
+        ui.wait_for_binds(&["SUPER A exec kitty", "SUPER B killactive"]);
+        ui.env
+            .write("hypr/conf.d/b.conf", "bind = SUPER, C, killactive\n");
+        ui.wait_for_binds(&["SUPER A exec kitty", "SUPER C killactive"]);
+    }
+);

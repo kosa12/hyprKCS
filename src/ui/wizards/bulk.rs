@@ -2,7 +2,7 @@ use crate::keybind_object::KeybindObject;
 use crate::parser;
 use crate::parser::BatchUpdate;
 use crate::ui::utils::{
-    create_page_header, create_suggested_button, perform_backup, reload_keybinds,
+    backup_before_edit, create_page_header, create_suggested_button, reload_keybinds,
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
@@ -291,8 +291,8 @@ pub fn create_bulk_replace_wizard(
         };
 
         // Perform backup ONCE
-        if let Err(e) = perform_backup(false) {
-            eprintln!("Backup failed: {}", e);
+        if !backup_before_edit(&toast_overlay_c) {
+            return;
         }
 
         let mut success_count = 0;

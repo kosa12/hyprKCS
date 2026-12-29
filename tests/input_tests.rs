@@ -188,3 +188,14 @@ fn test_legacy_cleanup() {
     assert!(!new_content.contains("gestures {"));
     assert!(!new_content.contains("workspace_swipe ="));
 }
+
+#[test]
+fn saving_input_preserves_invalid_utf8() {
+    let _guard = lock_env();
+    let temp = TempFile::new("");
+    std::env::set_var("HYPRKCS_CONFIG", &temp.path);
+    let bytes = b"input {\n}\n# \xff\n";
+    std::fs::write(&temp.path, bytes).unwrap();
+    assert!(save_input_config(&InputConfig::default(), &GesturesConfig::default()).is_err());
+    assert_eq!(std::fs::read(&temp.path).unwrap(), bytes);
+}

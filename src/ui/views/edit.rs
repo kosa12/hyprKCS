@@ -2,15 +2,15 @@ use crate::keybind_object::KeybindObject;
 use crate::parser;
 use crate::ui::utils::clone::{create_clone_button, CloneContext};
 use crate::ui::utils::components::{
-    create_flags_dropdown, create_mouse_button_dropdown, create_recorder_row, get_flag_from_index,
-    get_index_from_flag, get_index_from_mouse_code, get_mouse_code_from_index,
+    create_flags_dropdown, create_mouse_button_dropdown, create_recorder_row, get_index_from_flag,
+    get_index_from_mouse_code, get_mouse_code_from_index, selected_flags,
 };
 use crate::ui::utils::conflicts::{check_conflict, generate_suggestions};
 use crate::ui::utils::macro_builder::{compile_macro, create_macro_row, parse_macro};
 use crate::ui::utils::{
-    command_exists, create_destructive_button, create_form_group, create_page_header,
-    create_pill_button, create_suggested_button, execute_keybind, perform_backup, reload_keybinds,
-    setup_dispatcher_completion,
+    backup_before_edit, command_exists, create_destructive_button, create_form_group,
+    create_page_header, create_pill_button, create_suggested_button, execute_keybind,
+    reload_keybinds, setup_dispatcher_completion,
 };
 use gtk::glib;
 use gtk::{gio, prelude::*};
@@ -165,7 +165,17 @@ pub fn create_edit_view(
 
     let current_flags = obj.property::<String>("flags");
     let flags_dropdown = create_flags_dropdown();
-    flags_dropdown.set_selected(get_index_from_flag(&current_flags));
+    let index = get_index_from_flag(&current_flags);
+    if index == 0 && !current_flags.is_empty() {
+        let list = flags_dropdown
+            .model()
+            .and_downcast::<gtk::StringList>()
+            .unwrap();
+        list.append(&format!("Custom (bind{current_flags})"));
+        flags_dropdown.set_selected(list.n_items() - 1);
+    } else {
+        flags_dropdown.set_selected(index);
+    }
     form_box.append(&create_form_group("Behavior (Flags):", &flags_dropdown));
 
     // --- Simple Mode Inputs ---
@@ -302,6 +312,7 @@ pub fn create_edit_view(
         entry_submap: entry_submap.clone(),
         macro_switch: macro_switch.clone(),
         macro_list: macro_list.clone(),
+        original_flags: current_flags,
         flags_dropdown: flags_dropdown.clone(),
         mouse_switch: mouse_switch.clone(),
         mouse_dropdown: mouse_dropdown.clone(),
@@ -466,7 +477,7 @@ pub fn create_edit_view(
             };
 
             let desc = entry_desc.text().to_string();
-            let new_flag = get_flag_from_index(flags_dropdown_c.selected());
+            let new_flag = selected_flags(&flags_dropdown_c, &original_bind.flags);
 
             // Get new submap
             #[allow(deprecated)]
@@ -515,62 +526,24 @@ pub fn create_edit_view(
                 (d, a)
             };
 
-            if let Err(e) = perform_backup(false) {
-                eprintln!("Auto-backup failed: {}", e);
+            if !backup_before_edit(&toast_overlay_clone) {
+                return;
             }
 
             // Check if submap changed
             let submap_changed = new_submap != original_submap;
-            let result = if parser::lua::is_lua_config() {
-                // The dropdown cannot show every flag combination, so an untouched one keeps them.
-                let shown = get_flag_from_index(get_index_from_flag(&original_bind.flags));
-                parser::lua::replace_bind(
-                    &original_bind,
-                    parser::lua::LuaEdit {
-                        mods: new_mods,
-                        key: new_key,
-                        dispatcher: new_dispatcher,
-                        args: new_args,
-                        submap: new_submap.clone(),
-                        description: (!desc.is_empty()).then_some(desc),
-                        flags: (new_flag != shown).then(|| new_flag.to_string()),
-                    },
-                )
-            } else if submap_changed {
-                // Delete then Add
-                let [new_mods, new_key, new_dispatcher, new_args] = parser::keep_variables(
-                    &file_path,
-                    line_number,
-                    [&new_mods, &new_key, &new_dispatcher, &new_args],
-                );
-                match parser::delete_keybind(file_path.clone(), line_number) {
-                    Ok(_) => parser::add_keybind(
-                        file_path.clone(),
-                        &new_mods,
-                        &new_key,
-                        &new_dispatcher,
-                        &new_args,
-                        new_submap.clone(),
-                        if desc.is_empty() { None } else { Some(desc) },
-                        new_flag,
-                    )
-                    .map(|_| ()), // map usize to ()
-                    Err(e) => Err(e),
-                }
-            } else {
-                // Update in place
-                parser::update_line(
-                    file_path.clone(),
-                    line_number,
-                    &new_mods,
-                    &new_key,
-                    &new_dispatcher,
-                    &new_args,
-                    // An empty one removes the comment, None would keep it
-                    (!desc.is_empty() || original_bind.description.is_some()).then_some(desc),
-                    Some(new_flag),
-                )
-            };
+            let result = parser::replace_bind(
+                &original_bind,
+                parser::lua::LuaEdit {
+                    mods: new_mods,
+                    key: new_key,
+                    dispatcher: new_dispatcher,
+                    args: new_args,
+                    submap: new_submap,
+                    description: (!desc.is_empty()).then_some(desc),
+                    flags: (new_flag != original_bind.flags.as_ref()).then(|| new_flag.to_string()),
+                },
+            );
 
             match result {
                 Ok(_) => {
@@ -788,8 +761,8 @@ pub fn create_edit_view(
     let stack_weak = stack.downgrade();
 
     delete_btn.connect_clicked(move |_| {
-        if let Err(e) = perform_backup(false) {
-            eprintln!("Auto-backup failed: {}", e);
+        if !backup_before_edit(&toast_overlay_clone) {
+            return;
         }
 
         match parser::remove_bind(&bind) {

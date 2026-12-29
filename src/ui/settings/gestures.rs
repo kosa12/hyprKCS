@@ -84,7 +84,9 @@ pub fn create_gestures_page(
     let g = gestures_config.clone();
     let toast_cb_g = on_show_toast.clone();
     save_gestures_row.connect_activated(move |_| {
-        match save_input_config(&c.borrow(), &g.borrow()) {
+        match crate::ui::utils::perform_backup(false)
+            .and_then(|_| save_input_config(&c.borrow(), &g.borrow()))
+        {
             Ok(_) => toast_cb_g("Gesture configuration saved successfully".to_string()),
             Err(e) => toast_cb_g(format!("Error saving config: {}", e)),
         }

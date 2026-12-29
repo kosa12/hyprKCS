@@ -6,9 +6,9 @@ use crate::ui::utils::components::{
 use crate::ui::utils::conflicts::{check_conflict, generate_suggestions};
 use crate::ui::utils::macro_builder::{compile_macro, create_macro_row};
 use crate::ui::utils::{
-    command_exists, create_destructive_button, create_form_group, create_page_header,
-    create_pill_button, create_suggested_button, execute_keybind, perform_backup, reload_keybinds,
-    setup_dispatcher_completion,
+    backup_before_edit, command_exists, create_destructive_button, create_form_group,
+    create_page_header, create_pill_button, create_suggested_button, execute_keybind,
+    reload_keybinds, setup_dispatcher_completion,
 };
 use gtk::glib;
 use gtk::{gio, prelude::*};
@@ -380,8 +380,8 @@ pub fn create_add_view(
             }
         };
 
-        if let Err(e) = perform_backup(false) {
-            eprintln!("Auto-backup failed: {}", e);
+        if !backup_before_edit(&toast_overlay_clone) {
+            return;
         }
 
         let config_path = parser::get_config_path().unwrap();
