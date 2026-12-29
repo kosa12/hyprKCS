@@ -508,6 +508,10 @@ pub fn create_edit_view(
                 (d, a)
             };
 
+            if let Err(e) = perform_backup(false) {
+                eprintln!("Auto-backup failed: {}", e);
+            }
+
             // Check if submap changed
             let submap_changed = new_submap != original_submap;
             let result = if submap_changed {
@@ -543,10 +547,6 @@ pub fn create_edit_view(
             match result {
                 Ok(_) => {
                     reload_keybinds(&model_clone);
-
-                    if let Err(e) = perform_backup(false) {
-                        eprintln!("Auto-backup failed: {}", e);
-                    }
 
                     if !submap_changed {
                         // Restore Selection (Only if not moved)
@@ -758,13 +758,13 @@ pub fn create_edit_view(
     let stack_weak = stack.downgrade();
 
     delete_btn.connect_clicked(move |_| {
+        if let Err(e) = perform_backup(false) {
+            eprintln!("Auto-backup failed: {}", e);
+        }
+
         match parser::delete_keybind(file_path.clone(), line_number) {
             Ok(_) => {
                 reload_keybinds(&model_clone);
-
-                if let Err(e) = perform_backup(false) {
-                    eprintln!("Auto-backup failed: {}", e);
-                }
 
                 let toast = adw::Toast::builder()
                     .title("Keybind deleted")

@@ -133,3 +133,120 @@ fn test_generate_diff() {
     assert!(diff.contains("+line2"));
     assert!(diff.contains("-line3"));
 }
+
+/// Sets HYPRKCS_CONFIG and clears it again, also when the test fails.
+struct ConfigOverride;
+
+impl ConfigOverride {
+    fn new(path: &std::path::Path) -> Self {
+        std::env::set_var("HYPRKCS_CONFIG", path);
+        Self
+    }
+}
+
+impl Drop for ConfigOverride {
+    fn drop(&mut self) {
+        std::env::remove_var("HYPRKCS_CONFIG");
+    }
+}
+
+#[test]
+fn test_custom_config_path_leaves_default_folder_alone() {
+    let _guard = lock_env();
+    let temp = TempConfigDir::new();
+    fs::create_dir_all(temp.hypr_dir()).unwrap();
+    let real = temp.hypr_dir().join("hyprland.conf");
+    fs::write(&real, "real").unwrap();
+
+    let custom_dir = temp.path.join("custom");
+    fs::create_dir_all(&custom_dir).unwrap();
+    let custom = custom_dir.join("hyprland.conf");
+    fs::write(&custom, "custom").unwrap();
+    let _env = ConfigOverride::new(&custom_dir);
+
+    perform_backup(true).unwrap();
+    let backups = list_backups(None).unwrap();
+    assert!(backups[0].starts_with(custom_dir.join("backups")));
+
+    fs::write(&custom, "changed").unwrap();
+    assert!(generate_diff(&backups[0]).unwrap().contains("-changed"));
+    restore_backup(&backups[0]).unwrap();
+
+    assert_eq!(fs::read_to_string(&custom).unwrap(), "custom");
+    assert_eq!(fs::read_to_string(&real).unwrap(), "real");
+    assert!(!temp.backup_dir().exists());
+}
+
+#[test]
+fn test_config_in_shared_folder_backs_up_only_that_file() {
+    let _guard = lock_env();
+    let temp = TempConfigDir::new();
+    let conf = temp.path.join("my-hypr.conf");
+    fs::write(&conf, "bind").unwrap();
+    fs::write(temp.path.join("unrelated.txt"), "private").unwrap();
+    let _env = ConfigOverride::new(&conf);
+
+    let result = perform_backup(true).unwrap();
+    assert!(result.contains("Backed up 1 files"));
+    let backups = list_backups(None).unwrap();
+    assert!(backups[0].join("my-hypr.conf").exists());
+}
+
+#[test]
+fn test_restore_saves_current_files_and_survives_pruning() {
+    let _guard = lock_env();
+    let temp = TempConfigDir::new();
+    fs::create_dir_all(temp.hypr_dir()).unwrap();
+    let conf = temp.hypr_dir().join("hyprland.conf");
+    fs::write(&conf, "old").unwrap();
+    let hyprkcs_dir = temp.path.join("hyprkcs");
+    fs::create_dir_all(&hyprkcs_dir).unwrap();
+    fs::write(
+        hyprkcs_dir.join("hyprkcs.conf"),
+        "maxBackupsEnabled = true\nmaxBackupsCount = 1",
+    )
+    .unwrap();
+
+    // Same second on purpose: the safety backup must not end up in the folder being restored
+    perform_backup(true).unwrap();
+    fs::write(&conf, "current").unwrap();
+    restore_backup(&list_backups(None).unwrap()[0]).unwrap();
+
+    assert_eq!(fs::read_to_string(&conf).unwrap(), "old");
+    let backups = list_backups(None).unwrap();
+    assert_eq!(backups.len(), 1);
+    let saved = fs::read_to_string(backups[0].join("hyprland.conf")).unwrap();
+    assert_eq!(saved, "current");
+}
+
+#[test]
+fn test_prune_only_deletes_backups() {
+    let _guard = lock_env();
+    let temp = TempConfigDir::new();
+    fs::create_dir_all(temp.hypr_dir()).unwrap();
+    fs::write(temp.hypr_dir().join("hyprland.conf"), "test").unwrap();
+    // Backup folder inside the config folder, shared with the user's own folders
+    let root = temp.hypr_dir().join("saved");
+    for name in ["2024", "Photos", "2026-01-26_12-00-01", "1700000000"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+    }
+    let hyprkcs_dir = temp.path.join("hyprkcs");
+    fs::create_dir_all(&hyprkcs_dir).unwrap();
+    fs::write(
+        hyprkcs_dir.join("hyprkcs.conf"),
+        format!(
+            "maxBackupsEnabled = true\nmaxBackupsCount = 1\nalternativeBackupPath = {}",
+            root.display()
+        ),
+    )
+    .unwrap();
+
+    let result = perform_backup(true).unwrap();
+    assert!(result.contains("Backed up 1 files"));
+
+    assert!(root.join("2024").exists());
+    assert!(root.join("Photos").exists());
+    assert!(!root.join("2026-01-26_12-00-01").exists());
+    assert!(!root.join("1700000000").exists());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+}

@@ -136,7 +136,14 @@ fn create_backup_row(
     let stack_c = stack.clone();
     let model_c = model.clone();
 
-    restore_btn.connect_clicked(move |_| {
+    let confirmed = std::cell::Cell::new(false);
+    restore_btn.connect_clicked(move |btn| {
+        if !confirmed.replace(true) {
+            btn.set_label("Confirm");
+            btn.set_tooltip_text(Some("Click again to overwrite your current files"));
+            return;
+        }
+
         let p = path_c.clone();
         let t = toast_c.clone();
         let s = stack_c.clone();
@@ -154,6 +161,9 @@ fn create_backup_row(
                 s.set_visible_child_name("home");
             }
             Err(e) => {
+                confirmed.set(false);
+                btn.set_label("Restore");
+                btn.set_tooltip_text(None);
                 let toast = adw::Toast::builder()
                     .title(format!("Restore failed: {}", e))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
