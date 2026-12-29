@@ -151,7 +151,7 @@ pub fn create_submaps_page(
                 }
 
                 let row = adw::ActionRow::builder()
-                    .title(name)
+                    .title(gtk::glib::markup_escape_text(name))
                     .subtitle(format!("{} keybinds", count))
                     .activatable(true)
                     .build();

@@ -1,4 +1,4 @@
-use crate::ui::utils::execution::{execute_hyprctl, execute_hyprctl_sync};
+use crate::ui::utils::execution::execute_hyprctl_sync;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 
@@ -217,14 +217,15 @@ fn start_blocking_binds() {
     }
 }
 
+/// Synchronous: it also has to happen when the app is being closed.
 fn stop_blocking_binds() {
     if crate::parser::lua::is_lua_config() {
-        execute_hyprctl(&[
+        execute_hyprctl_sync(&[
             "eval",
             r#"hl.dispatch(hl.dsp.submap(hyprkcs_submap ~= "" and hyprkcs_submap or "reset")); if hyprkcs_bind then hyprkcs_bind:remove(); hyprkcs_bind = nil end"#,
         ]);
     } else {
-        execute_hyprctl(&["reload"]);
+        execute_hyprctl_sync(&["reload"]);
     }
 }
 
@@ -277,6 +278,15 @@ pub fn setup_key_recorder(container: &gtk::Box, entry_mods: &gtk::Entry, entry_k
     };
 
     record_btn.connect_clicked(on_click);
+
+    // Leaving the page while listening must not leave the user's binds blocked
+    record_btn.connect_unmap(|btn| {
+        if btn.label().is_some_and(|l| l == "Listening...") {
+            btn.set_label("Record Combo");
+            btn.remove_css_class("suggested-action");
+            stop_blocking_binds();
+        }
+    });
 
     let record_btn_weak = record_btn.downgrade();
     let entry_mods_weak_2 = entry_mods.downgrade();

@@ -42,6 +42,13 @@ jobs:
       - name: Check Formatting
         run: nix develop --command cargo fmt -- --check
 
+      - name: Lint
+        run: nix develop --command cargo clippy --all-targets -- -D warnings
+
+      # GTK cannot draw text without any font, which the GUI tests need
+      - name: Install Font
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+
       - name: Run Tests
         run: nix develop --command cargo test --verbose
 

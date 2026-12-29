@@ -243,8 +243,11 @@ fn run(main: &Path, sources: Option<(&str, &str)>) -> Result<Evaluation> {
                     code: code.to_string(),
                     flags: flags.to_string(),
                     opts: opts
-                        .chunks_exact(2)
-                        .map(|p| (p[0].to_string(), p[1].to_string()))
+                        .chunks(2)
+                        .filter_map(|pair| match pair {
+                            [key, value] => Some((key.to_string(), value.to_string())),
+                            _ => None,
+                        })
                         .collect(),
                     description: description.to_string(),
                     submap: submap.to_string(),

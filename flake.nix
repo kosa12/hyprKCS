@@ -74,9 +74,11 @@
               cargo
               rustc
               rustfmt
+              clippy
               rust-analyzer
               pkg-config
               gtk4
+              gtk4.out # gtk4-broadwayd, the display of the GUI tests
               libadwaita
               gtk4-layer-shell
               libxkbcommon

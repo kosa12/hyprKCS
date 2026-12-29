@@ -5,6 +5,7 @@ use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -138,8 +139,17 @@ fn detect_broken(keybinds: &[crate::parser::Keybind]) -> Vec<Option<String>> {
 
 static RELOAD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+thread_local! {
+    static LOAD_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Why the last reload could not read the config.
+pub fn load_error() -> Option<String> {
+    LOAD_ERROR.with_borrow(Clone::clone)
+}
+
 type ReloadData = (
-    Vec<crate::parser::Keybind>,
+    Result<Vec<crate::parser::Keybind>, String>,
     Vec<Option<String>>,
     Vec<Option<String>>,
     u64, // Generation ID
@@ -154,32 +164,39 @@ pub fn reload_keybinds(model: &gio::ListStore) {
         // Invalidate command cache to reflect system changes (newly installed apps, etc)
         crate::ui::utils::execution::invalidate_command_cache();
 
-        let keybinds = crate::parser::parse_config().unwrap_or_else(|err| {
+        let result = crate::parser::parse_config().map_err(|err| {
             eprintln!("Error parsing config: {}", err);
-            vec![]
+            err.to_string()
         });
 
-        let conflicts = detect_conflicts(&keybinds);
-        let broken = detect_broken(&keybinds);
+        let keybinds = result.as_deref().unwrap_or_default();
+        let conflicts = detect_conflicts(keybinds);
+        let broken = detect_broken(keybinds);
 
-        let _ = tx.send((keybinds, conflicts, broken, gen));
+        let _ = tx.send((result, conflicts, broken, gen));
     });
 
     let model = model.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(10), move || {
         match rx.try_recv() {
-            Ok((keybinds, conflicts, broken, result_gen)) => {
+            Ok((result, conflicts, broken, result_gen)) => {
                 // Check if this is the latest requested generation
                 if result_gen < RELOAD_GENERATION.load(Ordering::SeqCst) {
                     return glib::ControlFlow::Break;
                 }
 
+                let (keybinds, error) = match result {
+                    Ok(keybinds) => (keybinds, None),
+                    Err(e) => (vec![], Some(e)),
+                };
+                LOAD_ERROR.set(error);
+
                 let n_items = model.n_items();
 
                 // Match check
-                if n_items as usize == keybinds.len() {
+                if n_items > 0 && n_items as usize == keybinds.len() {
                     let mut all_match = true;
-                    for (i, kb) in keybinds.iter().enumerate() {
+                    for (i, (kb, broken)) in keybinds.iter().zip(&broken).enumerate() {
                         if let Some(obj) = model.item(i as u32).and_downcast::<KeybindObject>() {
                             let matches = obj.with_data(|d| {
                                 d.mods.as_ref() == kb.mods.as_ref()
@@ -189,6 +206,9 @@ pub fn reload_keybinds(model: &gio::ListStore) {
                                     && d.submap.as_deref() == kb.submap.as_deref()
                                     && d.description.as_deref() == kb.description.as_deref()
                                     && d.flags.as_ref() == kb.flags.as_ref()
+                                    && d.line_number == kb.line_number as u64
+                                    && std::path::Path::new(&*d.file_path) == kb.file_path
+                                    && d.broken_reason.as_deref() == broken.as_deref()
                             });
                             if !matches {
                                 all_match = false;
@@ -208,11 +228,7 @@ pub fn reload_keybinds(model: &gio::ListStore) {
                 let mut new_objects = Vec::with_capacity(keybinds.len());
                 let favs = load_favorites();
 
-                for ((kb, conflict), is_broken) in keybinds
-                    .into_iter()
-                    .zip(conflicts.into_iter())
-                    .zip(broken.into_iter())
-                {
+                for ((kb, conflict), is_broken) in keybinds.into_iter().zip(conflicts).zip(broken) {
                     let is_fav = is_favorite(
                         &favs,
                         &kb.clean_mods,
@@ -303,6 +319,9 @@ pub fn reload_keybinds(model: &gio::ListStore) {
                 }
 
                 model.splice(0, n_items, &new_objects);
+                if n_items == 0 && new_objects.is_empty() {
+                    model.items_changed(0, 0, 0);
+                }
                 glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,

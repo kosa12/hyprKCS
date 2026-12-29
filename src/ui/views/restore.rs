@@ -152,7 +152,10 @@ fn create_backup_row(
         match restore_backup(&p) {
             Ok(msg) => {
                 let toast = adw::Toast::builder()
-                    .title(format!("Restore successful: {}", msg))
+                    .title(gtk::glib::markup_escape_text(&format!(
+                        "Restore successful: {}",
+                        msg
+                    )))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 t.add_toast(toast);
@@ -165,7 +168,10 @@ fn create_backup_row(
                 btn.set_label("Restore");
                 btn.set_tooltip_text(None);
                 let toast = adw::Toast::builder()
-                    .title(format!("Restore failed: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!(
+                        "Restore failed: {}",
+                        e
+                    )))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 t.add_toast(toast);

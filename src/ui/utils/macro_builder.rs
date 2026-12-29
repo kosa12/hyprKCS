@@ -111,23 +111,18 @@ pub fn parse_macro(dispatcher: &str, args: &str) -> Option<Vec<(String, String)>
             continue;
         }
 
-        if let Some(rest) = part.strip_prefix("hyprctl dispatch ") {
-            let rest = rest.trim();
-            let (disp, arg) = rest.split_once(' ').unwrap_or((rest, ""));
-            let arg = arg.trim();
+        // Anything that isn't hyprctl dispatch -> abort parsing
+        let rest = part.strip_prefix("hyprctl dispatch ")?.trim();
+        let (disp, arg) = rest.split_once(' ').unwrap_or((rest, ""));
+        let arg = arg.trim();
 
-            // Unescape quotes if we added them: "arg" -> arg
-            let clean_arg = if arg.starts_with('"') && arg.ends_with('"') {
-                &arg[1..arg.len() - 1]
-            } else {
-                arg
-            };
+        // Unescape quotes if we added them: "arg" -> arg
+        let clean_arg = arg
+            .strip_prefix('"')
+            .and_then(|a| a.strip_suffix('"'))
+            .unwrap_or(arg);
 
-            actions.push((disp.to_string(), clean_arg.replace("\\\"", "\"")));
-        } else {
-            // Found something that isn't hyprctl dispatch -> abort parsing
-            return None;
-        }
+        actions.push((disp.to_string(), clean_arg.replace("\\\"", "\"")));
     }
 
     if actions.is_empty() {

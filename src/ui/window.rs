@@ -1,7 +1,9 @@
 use crate::config::favorites::{load_favorites, save_favorites, toggle_favorite, FavoriteKeybind};
 use crate::config::StyleConfig;
 use crate::keybind_object::KeybindObject;
-use crate::ui::utils::{create_close_button, create_flat_button, reload_keybinds, SearchQuery};
+use crate::ui::utils::{
+    create_close_button, create_flat_button, load_error, reload_keybinds, SearchQuery,
+};
 use crate::ui::views::{create_add_view, create_edit_view};
 use crate::ui::wizards::{create_bulk_replace_wizard, create_conflict_wizard};
 use fuzzy_matcher::skim::SkimMatcherV2;
@@ -86,7 +88,7 @@ pub fn build_ui(app: &adw::Application) {
 
     let factory_fav = gtk::SignalListItemFactory::new();
 
-    let refresh_c = std::rc::Rc::downgrade(&refresh_filter_callback);
+    let refresh_c = refresh_filter_callback.clone();
     factory_fav.connect_setup(move |_, list_item| {
         let list_item = list_item.downcast_ref::<gtk::ListItem>().unwrap();
         let btn = gtk::Button::builder()
@@ -126,10 +128,8 @@ pub fn build_ui(app: &adw::Application) {
                     }
 
                     // Trigger filter refresh to update list immediately if filtering by favorites
-                    if let Some(callback_rc) = refresh_c.upgrade() {
-                        if let Some(callback) = callback_rc.borrow().as_ref() {
-                            callback();
-                        }
+                    if let Some(callback) = refresh_c.borrow().as_ref() {
+                        callback();
                     }
                 }
             }
@@ -424,9 +424,6 @@ pub fn build_ui(app: &adw::Application) {
 
     // Status Page (Empty State)
     let status_page = adw::StatusPage::builder()
-        .title("No Keybinds Found")
-        .description("Try a different search term or add a new keybind.")
-        .icon_name("system-search-symbolic")
         .vexpand(true)
         .visible(false)
         .build();
@@ -552,16 +549,19 @@ pub fn build_ui(app: &adw::Application) {
         }
 
         let home_visible = root_stack.visible_child_name().as_deref() == Some("home");
-        let search_focused = search_entry.has_focus();
+        // The entry itself never has the focus, its inner text widget does.
+        let search_focused = search_entry
+            .state_flags()
+            .contains(gtk::StateFlags::FOCUS_WITHIN);
 
         if home_visible && search_focused && key == gtk::gdk::Key::Down {
             column_view.grab_focus();
             return glib::Propagation::Stop;
         }
 
-        if home_visible && !search_focused && mods.is_empty() {
+        if home_visible && mods.is_empty() {
             match key {
-                gtk::gdk::Key::slash => {
+                gtk::gdk::Key::slash if !search_focused => {
                     search_entry.grab_focus();
                     return glib::Propagation::Stop;
                 }
@@ -719,7 +719,10 @@ pub fn build_ui(app: &adw::Application) {
             }
             Err(e) => {
                 let toast = adw::Toast::builder()
-                    .title(format!("Backup failed: {}", e))
+                    .title(gtk::glib::markup_escape_text(&format!(
+                        "Backup failed: {}",
+                        e
+                    )))
                     .timeout(crate::config::constants::TOAST_TIMEOUT)
                     .build();
                 toast_overlay.add_toast(toast);
@@ -793,22 +796,21 @@ pub fn build_ui(app: &adw::Application) {
     // Initial check
     update_ui_state(&model);
 
-    // Set default submap from config (one-time setup)
-    if let Some(default_sub) = &config.default_submap {
-        let items = collect_submaps(&model);
-        for (i, item) in items.iter().enumerate() {
-            if item == default_sub {
-                submap_dropdown.set_selected(i as u32);
-                break;
-            }
-        }
-    }
-
     let update_ui_state_c = update_ui_state.clone();
+    let submap_dropdown_weak = submap_dropdown.downgrade();
+    let default_submap = std::cell::RefCell::new(config.default_submap.clone());
 
     // Hook into model changes
     model.connect_items_changed(move |m, _, _, _| {
         update_ui_state_c(m);
+
+        // The binds arrive after startup, the first ones select the default submap
+        let default_submap = default_submap.take();
+        if let (Some(name), Some(dropdown)) = (default_submap, submap_dropdown_weak.upgrade()) {
+            if let Some(i) = collect_submaps(m).iter().position(|s| *s == name) {
+                dropdown.set_selected(i as u32);
+            }
+        }
     });
 
     let model_wizard = model.clone();
@@ -859,8 +861,7 @@ pub fn build_ui(app: &adw::Application) {
     let selection_model_weak_filter = selection_model.downgrade();
     let column_view_weak_filter = column_view.downgrade();
 
-    // Use a signal handler id to allow disconnection if needed
-    let _filter_items_changed_id = filter_model.connect_items_changed(move |m, _, _, _| {
+    let update_list_page = Rc::new(move |m: &gtk::FilterListModel| {
         let status_page = match status_page_weak.upgrade() {
             Some(w) => w,
             None => return,
@@ -895,7 +896,28 @@ pub fn build_ui(app: &adw::Application) {
                 None::<gtk::ScrollInfo>,
             );
         } else {
+            if let Some(error) = load_error() {
+                status_page.set_title("Could Not Read the Config");
+                status_page.set_description(Some(&glib::markup_escape_text(&error)));
+                status_page.set_icon_name(Some("dialog-error-symbolic"));
+            } else {
+                status_page.set_title("No Keybinds Found");
+                status_page
+                    .set_description(Some("Try a different search term or add a new keybind."));
+                status_page.set_icon_name(Some("system-search-symbolic"));
+            }
             list_stack.set_visible_child(&status_page);
+        }
+    });
+
+    let update_list_page_c = update_list_page.clone();
+    filter_model.connect_items_changed(move |m, _, _, _| update_list_page_c(m));
+
+    // An empty config loads without changing the filtered list
+    let filter_model_weak = filter_model.downgrade();
+    model.connect_items_changed(move |m, _, _, _| {
+        if let Some(filter_model) = filter_model_weak.upgrade().filter(|_| m.n_items() == 0) {
+            update_list_page(&filter_model);
         }
     });
 
@@ -1223,7 +1245,7 @@ pub fn build_ui(app: &adw::Application) {
             std::rc::Rc::new(move |msg| {
                 if let Some(toast_overlay) = toast_w_1.upgrade() {
                     let toast = adw::Toast::builder()
-                        .title(&msg)
+                        .title(glib::markup_escape_text(&msg))
                         .timeout(crate::config::constants::TOAST_TIMEOUT)
                         .build();
                     toast_overlay.add_toast(toast);
