@@ -1,11 +1,10 @@
 [package]
 name = "hyprKCS"
-version = "1.25.6"
+version = "1.26.0"
 edition = "2021"
 license = "GPL-3.0"
 description = "A fast, lightweight, and graphical keybind manager for Hyprland"
 repository = "https://github.com/kosa12/hyprKCS"
-homepage = "https://github.com/kosa12/hyprKCS"
 readme = "README.md"
 keywords = ["hyprland", "keybinds", "manager", "gui", "gtk4"]
 categories = ["gui", "os::linux-apis", "accessibility", "config"]
