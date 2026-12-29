@@ -204,6 +204,54 @@ local FLAGS = {
   { "drag", "g" }, { "submap_universal", "u" }, { "auto_consuming", "a" }, { "allow_input_capture", "w" },
 }
 
+local sources = {}
+local function source_lines(file)
+  if not sources[file] then
+    local text, lines = virtual[file], {}
+    local f = not text and real_open(file, "r")
+    if f then text = f:read("*a") f:close() end
+    for line in ((text or "") .. "\n"):gmatch("(.-)\r?\n") do lines[#lines + 1] = line end
+    sources[file] = lines
+  end
+  return sources[file]
+end
+
+-- Functions made by one helper all start on the same line. Name the helper and the values it was
+-- called with, e.g. `wsaction("move", "", 1)`, so they can be told apart. Only used as a label.
+-- shortcut: finds the helper by indentation, unusual formatting falls back to file:line.
+local function function_label(fn, file, defined)
+  local lines = source_lines(file)
+  local line, at = lines[defined] or "", defined
+  if line:match("^%s*return%s+function") then
+    local indent = #line:match("^%s*")
+    repeat
+      at = at - 1
+      line = lines[at] or ""
+    until at < 1 or (line:match("%S") and #line:match("^%s*") < indent)
+  end
+  local name, params = line:match("function%s+([%w_.:]+)%s*(%b())")
+  if not name then name, params = line:match("([%w_.]+)%s*=%s*function%s*(%b())") end
+  if not name then return nil end
+
+  local captured = {}
+  for i = 1, 255 do
+    local up, value = debug.getupvalue(fn, i)
+    if not up then break end
+    captured[up] = { value }
+  end
+  local values, any = {}, false
+  for param in params:gmatch("[%w_.]+") do
+    local s = "_"
+    if captured[param] then
+      local value = captured[param][1]
+      any, s = true, type(value) == "table" and "{...}" or (serialize(value))
+      if #s > 40 then s = "..." end
+    end
+    values[#values + 1] = s
+  end
+  return name .. "(" .. (any and table.concat(values, ", ") or "") .. ")"
+end
+
 -- A macro is a function written by hyprKCS that only dispatches; run it to list its actions.
 local dispatched
 local function describe_function(fn)
@@ -222,7 +270,9 @@ local function describe_function(fn)
         code = "function() for _, d in ipairs({ " .. args .. " }) do hl.dispatch(d) end end" }
     end
   end
-  return { name = "function", args = file:match("[^/]*$") .. ":" .. info.linedefined, code = "", exact = false }
+  local place = file:match("[^/]*$") .. ":" .. info.linedefined
+  local call = function_label(fn, file, info.linedefined)
+  return { name = "function", args = call and call .. " (" .. place .. ")" or place, code = "", exact = false }
 end
 
 local handle_mt = {}

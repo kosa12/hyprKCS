@@ -353,6 +353,55 @@ hl.define_submap("two", function() hl.bind("escape", hl.dsp.submap("reset")) end
 }
 
 #[test]
+fn functions_from_one_helper_are_told_apart() {
+    let helpers = r#"local M = {}
+local function ws(action, range, i)
+    -- comment
+
+    return function()
+        if i then hl.dispatch(hl.dsp.focus({ workspace = action .. range .. i })) end
+    end
+end
+M.short = function(name, opts) return function() return name, opts end end
+function M.plain() end
+M.ws = ws
+return M
+"#;
+    let config = r#"local fn = require("helpers")
+hl.bind("SUPER + 1", fn.ws("move", "", 1))
+hl.bind("SHIFT + SUPER + 1", fn.ws("focus", "", 1))
+hl.bind("SUPER + 1", fn.ws("move_silent", "", 1))
+hl.bind("SUPER + 2", fn.short("a\"b", { x = 1 }))
+hl.bind("SUPER + 3", fn.plain)
+if true then
+    hl.bind("SUPER + 4", function() end)
+end
+"#;
+    let files = [("hyprland.lua", config), ("helpers.lua", helpers)];
+    with_config("labels", &files, |_| {
+        let binds = binds();
+        let args: Vec<&str> = binds.iter().map(|b| b.args.as_ref()).collect();
+        assert_eq!(
+            args,
+            [
+                r#"ws("move", "", 1) (helpers.lua:5)"#,
+                r#"ws("focus", "", 1) (helpers.lua:5)"#,
+                r#"ws("move_silent", "", 1) (helpers.lua:5)"#,
+                r#"M.short("a\"b", {...}) (helpers.lua:9)"#,
+                "M.plain() (helpers.lua:10)",
+                "hyprland.lua:8",
+            ]
+        );
+        let conflicts = hyprKCS::ui::utils::detect_conflicts(&binds);
+        assert_eq!(
+            conflicts[0].as_deref(),
+            Some(r#"Conflicts with: function ws("move_silent", "", 1) (helpers.lua:5)"#)
+        );
+        assert!(conflicts[1].is_none());
+    });
+}
+
+#[test]
 fn lua_functions_can_be_deleted_or_replaced_but_not_rewritten() {
     let config = r#"
 hl.bind("SUPER + F", function() hl.dispatch(hl.dsp.window.float()) end)
